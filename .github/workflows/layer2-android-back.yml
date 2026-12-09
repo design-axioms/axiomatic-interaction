@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   android-back:
-    name: Android Emulator API 34 (Chrome + KEYCODE_BACK)
+    name: Android Emulator API 35 (Chrome + KEYCODE_BACK)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

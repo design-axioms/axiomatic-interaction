@@ -67,11 +67,12 @@ async function main(): Promise<void> {
     const context = await device.launchBrowser();
 
     try {
-      let page = context.pages()[0];
-      if (!page) {
+      let initialPage = context.pages()[0];
+      if (!initialPage) {
         await sleep(500);
-        page = context.pages()[0] ?? (await context.newPage());
+        initialPage = context.pages()[0] ?? (await context.newPage());
       }
+      const page = initialPage;
       await page.goto(rigUrl, { waitUntil: "networkidle" });
       await sleep(500);
 
@@ -83,15 +84,29 @@ async function main(): Promise<void> {
       }));
       userAgent = env.ua;
       hasCloseWatcher = env.closeWatcher;
+      console.log(
+        `[android-back-smoke] UA=${userAgent} CloseWatcher=${hasCloseWatcher}`,
+      );
+
+      async function ensureRigPage(): Promise<void> {
+        if (!page.url().startsWith(rigUrl)) {
+          await page.goto(rigUrl, { waitUntil: "networkidle" });
+          await sleep(400);
+        }
+      }
 
       // 1. Native <dialog>
+      await ensureRigPage();
       await page.locator("#open-native-dialog").click();
       await sleep(500);
       const dialogOpened = await page.locator("#l2-native-dialog").isVisible();
       await device.shell("input keyevent 4");
       await sleep(700);
-      const dialogClosed = await page.locator("#l2-native-dialog").isHidden();
-      if (!dialogClosed) {
+      const dialogNavigatedAway = !page.url().startsWith(rigUrl);
+      const dialogClosed =
+        !dialogNavigatedAway &&
+        (await page.locator("#l2-native-dialog").isHidden());
+      if (!dialogNavigatedAway && !dialogClosed) {
         await page.evaluate(() => {
           (
             document.getElementById(
@@ -103,17 +118,21 @@ async function main(): Promise<void> {
       results.push({
         name: "native-<dialog>",
         ok: dialogOpened && dialogClosed,
-        detail: `opened=${dialogOpened}, dismissedByKeycodeBack=${dialogClosed}`,
+        detail: `opened=${dialogOpened}, dismissedByKeycodeBack=${dialogClosed}, navigatedAway=${dialogNavigatedAway}`,
       });
 
       // 2. Native [popover="auto"]
+      await ensureRigPage();
       await page.locator("#open-native-popover").click();
       await sleep(500);
       const popOpened = await page.locator("#l2-native-popover").isVisible();
       await device.shell("input keyevent 4");
       await sleep(700);
-      const popClosed = await page.locator("#l2-native-popover").isHidden();
-      if (!popClosed) {
+      const popNavigatedAway = !page.url().startsWith(rigUrl);
+      const popClosed =
+        !popNavigatedAway &&
+        (await page.locator("#l2-native-popover").isHidden());
+      if (!popNavigatedAway && !popClosed) {
         await page.evaluate(() => {
           (
             document.getElementById("l2-native-popover") as HTMLElement | null
@@ -123,17 +142,21 @@ async function main(): Promise<void> {
       results.push({
         name: 'native-[popover="auto"]',
         ok: popOpened && popClosed,
-        detail: `opened=${popOpened}, dismissedByKeycodeBack=${popClosed}`,
+        detail: `opened=${popOpened}, dismissedByKeycodeBack=${popClosed}, navigatedAway=${popNavigatedAway}`,
       });
 
       // 3. Native CloseWatcher Sheet
+      await ensureRigPage();
       await page.locator("#open-watcher-sheet").click();
       await sleep(500);
       const sheetOpened = await page.locator("#l2-watcher-sheet").isVisible();
       await device.shell("input keyevent 4");
       await sleep(700);
-      const sheetClosed = await page.locator("#l2-watcher-sheet").isHidden();
-      if (!sheetClosed) {
+      const sheetNavigatedAway = !page.url().startsWith(rigUrl);
+      const sheetClosed =
+        !sheetNavigatedAway &&
+        (await page.locator("#l2-watcher-sheet").isHidden());
+      if (!sheetNavigatedAway && !sheetClosed) {
         await page
           .locator("#close-watcher-sheet")
           .click()
@@ -142,10 +165,11 @@ async function main(): Promise<void> {
       results.push({
         name: "native-CloseWatcher",
         ok: sheetOpened && sheetClosed,
-        detail: `opened=${sheetOpened}, dismissedByKeycodeBack=${sheetClosed}, hasCloseWatcher=${hasCloseWatcher}`,
+        detail: `opened=${sheetOpened}, dismissedByKeycodeBack=${sheetClosed}, navigatedAway=${sheetNavigatedAway}, hasCloseWatcher=${hasCloseWatcher}`,
       });
 
       // 4. Negative control: Broken <div> Modal (Escape keydown ONLY)
+      await ensureRigPage();
       await page.locator("#open-broken-modal").click();
       await sleep(500);
       const brokenOpened = await page.locator("#l2-broken-modal").isVisible();
