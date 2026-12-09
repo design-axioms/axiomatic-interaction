@@ -3,13 +3,11 @@
  * Layer 2 Automated Android System Back (`KEYCODE_BACK`) Verification Runner.
  *
  * Designed for GitHub Actions `ubuntu-latest` + `reactivecircus/android-emulator-runner@v2`
- * (API 34, x86_64). Serves `layer2/dist/` locally, maps the port into the
+ * (API 35, x86_64). Serves `layer2/dist/` locally, maps the port into the
  * emulator via `adb reverse`, launches Chrome on Android via Playwright's
- * `_android` driver (which handles FRE flags & DevTools socket binding),
- * opens each overlay in `T-CLOSE-REQ`, sends real Android
- * `adb shell input keyevent 4` (`KEYCODE_BACK`), and records whether native
- * surfaces dismiss cleanly while the negative-control Broken `<div>` Modal
- * does not.
+ * `_android` driver, opens each overlay in `T-CLOSE-REQ`, sends real Android
+ * `input keyevent 4` (`KEYCODE_BACK`), and records whether native surfaces
+ * dismiss cleanly while the negative-control Broken `<div>` Modal does not.
  */
 
 import { execFileSync } from "node:child_process";
@@ -54,6 +52,8 @@ async function main(): Promise<void> {
   const rigUrl = `http://127.0.0.1:${port}/`;
 
   const results: BackCaseResult[] = [];
+  let userAgent = "unknown";
+  let hasCloseWatcher = false;
 
   try {
     adb(["reverse", `tcp:${port}`, `tcp:${port}`]);
@@ -75,13 +75,31 @@ async function main(): Promise<void> {
       await page.goto(rigUrl, { waitUntil: "networkidle" });
       await sleep(500);
 
+      const env = await page.evaluate(() => ({
+        ua: navigator.userAgent,
+        closeWatcher:
+          typeof (window as unknown as { CloseWatcher?: unknown })
+            .CloseWatcher === "function",
+      }));
+      userAgent = env.ua;
+      hasCloseWatcher = env.closeWatcher;
+
       // 1. Native <dialog>
       await page.locator("#open-native-dialog").click();
-      await sleep(400);
+      await sleep(500);
       const dialogOpened = await page.locator("#l2-native-dialog").isVisible();
       await device.shell("input keyevent 4");
-      await sleep(600);
+      await sleep(700);
       const dialogClosed = await page.locator("#l2-native-dialog").isHidden();
+      if (!dialogClosed) {
+        await page.evaluate(() => {
+          (
+            document.getElementById(
+              "l2-native-dialog",
+            ) as HTMLDialogElement | null
+          )?.close();
+        });
+      }
       results.push({
         name: "native-<dialog>",
         ok: dialogOpened && dialogClosed,
@@ -90,11 +108,18 @@ async function main(): Promise<void> {
 
       // 2. Native [popover="auto"]
       await page.locator("#open-native-popover").click();
-      await sleep(400);
+      await sleep(500);
       const popOpened = await page.locator("#l2-native-popover").isVisible();
       await device.shell("input keyevent 4");
-      await sleep(600);
+      await sleep(700);
       const popClosed = await page.locator("#l2-native-popover").isHidden();
+      if (!popClosed) {
+        await page.evaluate(() => {
+          (
+            document.getElementById("l2-native-popover") as HTMLElement | null
+          )?.hidePopover?.();
+        });
+      }
       results.push({
         name: 'native-[popover="auto"]',
         ok: popOpened && popClosed,
@@ -103,20 +128,26 @@ async function main(): Promise<void> {
 
       // 3. Native CloseWatcher Sheet
       await page.locator("#open-watcher-sheet").click();
-      await sleep(400);
+      await sleep(500);
       const sheetOpened = await page.locator("#l2-watcher-sheet").isVisible();
       await device.shell("input keyevent 4");
-      await sleep(600);
+      await sleep(700);
       const sheetClosed = await page.locator("#l2-watcher-sheet").isHidden();
+      if (!sheetClosed) {
+        await page
+          .locator("#close-watcher-sheet")
+          .click()
+          .catch(() => {});
+      }
       results.push({
         name: "native-CloseWatcher",
         ok: sheetOpened && sheetClosed,
-        detail: `opened=${sheetOpened}, dismissedByKeycodeBack=${sheetClosed}`,
+        detail: `opened=${sheetOpened}, dismissedByKeycodeBack=${sheetClosed}, hasCloseWatcher=${hasCloseWatcher}`,
       });
 
       // 4. Negative control: Broken <div> Modal (Escape keydown ONLY)
       await page.locator("#open-broken-modal").click();
-      await sleep(400);
+      await sleep(500);
       const brokenOpened = await page.locator("#l2-broken-modal").isVisible();
       const urlBeforeBack = page.url();
       await device.shell("input keyevent 4");
@@ -157,6 +188,8 @@ async function main(): Promise<void> {
     runner: "android-emulator-keycode-back",
     generatedAt,
     androidRelease,
+    userAgent,
+    hasCloseWatcher,
     buildSha: process.env.GITHUB_SHA ?? "local",
     results,
   };
@@ -170,6 +203,8 @@ async function main(): Promise<void> {
     `### Android Emulator KEYCODE_BACK (CI) — ${generatedAt.slice(0, 10)}`,
     "",
     `- **Android Release:** \`${androidRelease}\``,
+    `- **User-Agent:** \`${userAgent}\``,
+    `- **CloseWatcher:** \`${hasCloseWatcher}\``,
     `- **Build SHA:** \`${report.buildSha}\``,
     "",
     "| Surface | Result | Detail |",
