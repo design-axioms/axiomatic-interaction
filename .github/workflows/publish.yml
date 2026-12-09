@@ -1,0 +1,57 @@
+# Publishes @design-axioms/interaction to npm via OIDC Trusted Publishing (no npm token secret).
+# Link this workflow (`publish.yml` on `design-axioms/axiomatic-interaction`) in npmjs.com
+# package settings under Trusted Publisher after the initial publish creates the package.
+
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "npm dist-tag"
+        default: "alpha"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish to npm
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Intentionally omit registry-url so setup-node does not write a token placeholder
+      # into .npmrc, allowing npm OIDC Trusted Publishing to authenticate directly.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Check npm version (OIDC requires >= 11.5.1)
+        run: npm --version
+      - name: Publish with provenance
+        working-directory: packages/interaction
+        run: npm publish --access public --tag "${{ inputs.tag || 'alpha' }}" --provenance
+        env:
+          NPM_CONFIG_PROVENANCE: true
