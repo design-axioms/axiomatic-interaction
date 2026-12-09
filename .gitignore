@@ -1,0 +1,6 @@
+node_modules/
+.local/
+.DS_Store
+/packages/interaction/dist/
+/layer2/dist/
+/layer2/reports/

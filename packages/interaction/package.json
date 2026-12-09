@@ -1,0 +1,65 @@
+{
+  "name": "@design-axioms/interaction",
+  "version": "0.1.0-alpha.1",
+  "description": "Experimental: non-invasive Web-Native Interaction Semantics auditor (I1–I10) and narrow Baseline-gap shims (createReturnPolicy, watchCloseRequest, installAdjust, installReorder).",
+  "keywords": [
+    "axiomatic",
+    "interaction",
+    "accessibility",
+    "a11y",
+    "popover",
+    "dialog",
+    "focus",
+    "web-native"
+  ],
+  "homepage": "https://github.com/design-axioms/axiomatic-interaction/tree/main/packages/interaction#readme",
+  "bugs": {
+    "url": "https://github.com/design-axioms/axiomatic-interaction/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/design-axioms/axiomatic-interaction.git",
+    "directory": "packages/interaction"
+  },
+  "license": "(MIT OR Apache-2.0)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./auditor": {
+      "types": "./dist/auditor.d.ts",
+      "import": "./dist/auditor.js"
+    },
+    "./shims": {
+      "types": "./dist/shims.d.ts",
+      "import": "./dist/shims.js"
+    },
+    "./auditor.iife.js": "./dist/auditor.iife.js"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/auditor.js",
+    "dist/auditor.d.ts",
+    "dist/shims.js",
+    "dist/shims.d.ts",
+    "dist/auditor.iife.js",
+    "dist/chunks/*.js",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "scripts": {
+    "build": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.json && esbuild index.ts auditor.ts shims.ts --bundle --splitting --format=esm --target=es2024 --outdir=dist --chunk-names=chunks/[name]-[hash] && esbuild auditor.ts --bundle --format=iife --global-name=__axmAuditor --target=es2024 --outfile=dist/auditor.iife.js",
+    "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

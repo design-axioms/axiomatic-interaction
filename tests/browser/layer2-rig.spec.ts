@@ -1,0 +1,293 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "../..");
+const rigHtmlPath = path.resolve(rootDir, "layer2/dist/index.html");
+const rigUrl = `file://${rigHtmlPath}`;
+const auditorIife = fs.readFileSync(
+  path.resolve(rootDir, "packages/interaction/dist/auditor.iife.js"),
+  "utf8",
+);
+
+const EXPECTED_STATIONS = [
+  "T-HERO-SMOKE",
+  "T-AT-STATUS",
+  "T-CLOSE-REQ",
+  "T-SPATIAL-NAV",
+  "T-IME-COMPOSE",
+  "T-SWITCH-SCAN",
+  "T-HASH-FOCUS",
+] as const;
+
+test.describe("Layer 2 Physical-Device Qualification Rig", () => {
+  test("loads cleanly with zero console/page errors, passes Layer 1a I1/I9, exercises all 7 stations, and isolates platform provenance", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto(rigUrl);
+
+    // Verify all 7 stations render visibly
+    for (const id of EXPECTED_STATIONS) {
+      await expect(page.locator(`#station-${id}`)).toBeVisible();
+    }
+
+    // Independently inject Layer 1a auditor and verify I1 / I2 / I7 / I9 / I10
+    await page.addScriptTag({ content: auditorIife });
+    const audit = await page.evaluate(() => {
+      const api = (
+        window as unknown as {
+          __axmAuditor: {
+            auditSnapshot(el: Element): {
+              results: Array<{ id: string; status: string; detail: string }>;
+              spacing: {
+                hardFailures: Array<{ label: string; detail: string }>;
+                coarseWarnings: Array<{ label: string; detail: string }>;
+              };
+            };
+          };
+        }
+      ).__axmAuditor;
+      const root = document.getElementById("stations-root")!;
+      const before = root.innerHTML;
+      const snap = api.auditSnapshot(root);
+      const after = root.innerHTML;
+      const byId: Record<string, { status: string; detail: string }> = {};
+      for (const r of snap.results) {
+        byId[r.id] = { status: r.status, detail: r.detail };
+      }
+      return {
+        domIntact: before === after,
+        byId,
+        hardFailures: snap.spacing.hardFailures,
+      };
+    });
+
+    expect(audit.domIntact).toBe(true);
+    expect(audit.byId.I1?.status).toBe("pass");
+    expect(audit.byId.I2?.status).toBe("pass");
+    expect(audit.byId.I7?.status).toBe("pass");
+    expect(audit.byId.I10?.status).toBe("pass");
+    expect(audit.hardFailures).toEqual([]);
+    expect(audit.byId.I9?.status).not.toBe("fail");
+
+    // Station 0: T-HERO-SMOKE (Follow toggle, Width slider + step buttons, #hero-session jump, Notes dialog)
+    await page.locator("#hero-follow-btn").click();
+    await expect(page.locator("#hero-follow-btn")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.locator("#hero-width-inc").click();
+    await expect(page.locator("#hero-width-value")).toHaveText("540 px");
+    await page.locator("#hero-open-notes").click();
+    await expect(page.locator("#hero-notes-dialog")).toBeVisible();
+    const notesActiveId = await page.evaluate(
+      () => document.activeElement?.id ?? "",
+    );
+    expect(notesActiveId).toBe("hero-notes-textarea");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#hero-notes-dialog")).toBeHidden();
+    const afterNotesCloseId = await page.evaluate(
+      () => document.activeElement?.id ?? "",
+    );
+    expect(afterNotesCloseId).toBe("hero-open-notes");
+
+    // Station 1: T-AT-STATUS roving tabs, debounced cadence status, and adjust slider + step button
+    await page.locator("#vo-tab-overview").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#vo-tab-queue")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.locator("#vo-status-channel")).toContainText(
+      'Selected "Queue" view. Focus confirmed on "Queue" tab.',
+    );
+
+    await page.locator("#vo-adjust-slider").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#vo-adjust-value")).toHaveText("275 ms");
+    await page.locator("#vo-adjust-dec").click();
+    await expect(page.locator("#vo-adjust-value")).toHaveText("250 ms");
+
+    // Station 2: T-CLOSE-REQ fallback returnPolicy + safe literal textContent + broken <div> modal + popover non-stealing
+    await page.locator("#close-hide-trigger").check();
+    await page.locator("#open-watcher-sheet").click();
+    await expect(page.locator("#l2-watcher-sheet")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#l2-watcher-sheet")).toBeHidden();
+    const focusedAfterClose = await page.evaluate(
+      () => document.activeElement?.id ?? "",
+    );
+    expect(focusedAfterClose).toBe("close-fallback-target");
+    // Literal <button#close-fallback-target> must be rendered via textContent (never stripped as HTML)
+    await expect(page.locator("#close-req-readout")).toContainText(
+      "<button#close-fallback-target>",
+    );
+    await page.locator("#close-hide-trigger").uncheck();
+
+    // Open broken <div> modal and verify Escape button/keydown closes it
+    await page.locator("#open-broken-modal").click();
+    await expect(page.locator("#l2-broken-modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#l2-broken-modal")).toBeHidden();
+
+    // Open dialog with <textarea> and verify autofocus + Escape return
+    await page.locator("#open-textarea-dialog").click();
+    await expect(page.locator("#l2-textarea-dialog")).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement?.id ?? "")).toBe(
+      "l2-dialog-textarea",
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#l2-textarea-dialog")).toBeHidden();
+    expect(await page.evaluate(() => document.activeElement?.id ?? "")).toBe(
+      "open-textarea-dialog",
+    );
+
+    // Station 3: T-SPATIAL-NAV overflow pick clears aria-selected on inline tabs
+    await page.locator("#sp-more-btn").click();
+    await expect(page.locator("#sp-more-popover")).toBeVisible();
+    await page
+      .locator('#sp-more-popover button[data-sp-pick="docs/INTERACTION-IR.md"]')
+      .click();
+    await expect(page.locator("#sp-tab-index")).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    await expect(page.locator("#spatial-readout")).toContainText(
+      "docs/INTERACTION-IR.md",
+    );
+
+    // Station 4: T-IME-COMPOSE guard vs idle Escape and / shortcut
+    await page.locator("#ime-toggle-banner").click();
+    await expect(page.locator("#ime-dismissible-banner")).toBeVisible();
+    await page.evaluate(() => {
+      const input = document.getElementById("ime-input")!;
+      input.dispatchEvent(
+        new CompositionEvent("compositionstart", { data: "ni" }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          keyCode: 229,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "/",
+          isComposing: true,
+          keyCode: 229,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await expect(page.locator("#ime-dismissible-banner")).toBeVisible();
+    await expect(page.locator("#ime-shortcut-feedback")).toContainText(
+      'Blocked "/" during IME composition',
+    );
+    await page.evaluate(() => {
+      const input = document.getElementById("ime-input")!;
+      input.dispatchEvent(
+        new CompositionEvent("compositionend", { data: "日" }),
+      );
+    });
+    await page.locator("#ime-input").focus();
+    await page.keyboard.press("/");
+    await expect(page.locator("#ime-shortcut-feedback")).toContainText(
+      'Shortcut fired: "/" (outside composition)',
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#ime-dismissible-banner")).toBeHidden();
+
+    // Station 5: T-SWITCH-SCAN matched controls across semantic (groups=3) vs flat (groups=0) + boundary handoff
+    const semText = await page.locator("#switch-stats-pill").textContent();
+    expect(semText).toContain("groups=3");
+    expect(semText).toContain("stops=8");
+    await page.locator("#switch-mode-flat").click();
+    const flatText = await page.locator("#switch-stats-pill").textContent();
+    expect(flatText).toContain("groups=0");
+    expect(flatText).toContain("stops=8");
+    await page.locator("#switch-mode-semantic").click();
+    const moveStep2Up = page.locator(
+      '#sw-reorder-list button[aria-label="Move Step 2 up"]',
+    );
+    await moveStep2Up.focus();
+    await moveStep2Up.click();
+    const boundaryActiveLabel = await page.evaluate(
+      () => document.activeElement?.getAttribute("aria-label") ?? "",
+    );
+    expect(boundaryActiveLabel).toBe("Move Step 2 down");
+
+    // Provenance isolation: mark Pass under macOS VoiceOver, switch to Xbox Edge -> Xbox starts clean!
+    await page.locator("#profile-select").selectOption("macOS VoiceOver");
+    await page.locator("#device-meta").fill("MacBook Pro macOS 15 Safari");
+    await page
+      .locator('button[aria-label="Set T-AT-STATUS verdict to Pass"]')
+      .click();
+    await page
+      .locator("#notes-T-AT-STATUS")
+      .fill("VoiceOver spoke expected utterance cleanly.");
+
+    await page.locator("#profile-select").selectOption("Xbox Edge");
+    await expect(page.locator('[data-verdict-badge="T-AT-STATUS"]')).toHaveText(
+      "Unrun",
+    );
+    await expect(page.locator("#notes-T-AT-STATUS")).toHaveValue("");
+    await expect(page.locator("#device-meta")).toHaveValue("");
+
+    await page.locator("#device-meta").fill("Xbox Series X Edge 132");
+    await page
+      .locator('button[aria-label="Set T-SPATIAL-NAV verdict to Pass"]')
+      .click();
+    await page
+      .locator("#notes-T-SPATIAL-NAV")
+      .fill("D-pad hit all tabs and Open siblings cleanly.");
+
+    const xboxMarkdown = await page.locator("#evidence-markdown").inputValue();
+    expect(xboxMarkdown).toContain("### Xbox Edge — ");
+    expect(xboxMarkdown).toContain("Xbox Series X Edge 132");
+    expect(xboxMarkdown).toContain(
+      "| Station | Verdict | Observed (UTC) | Physical-Device Notes |",
+    );
+    for (const id of EXPECTED_STATIONS) {
+      expect(xboxMarkdown).toContain(`| \`${id}\` |`);
+    }
+    expect(xboxMarkdown).toContain("| `T-AT-STATUS` | **Unrun** |");
+    expect(xboxMarkdown).toContain("| `T-SPATIAL-NAV` | **Pass** |");
+    expect(xboxMarkdown).toContain(
+      "D-pad hit all tabs and Open siblings cleanly.",
+    );
+    expect(xboxMarkdown).toContain("[Unverified / Gap — hardware pending]");
+
+    // Switching back to macOS VoiceOver preserves macOS verdicts independently
+    await page.locator("#profile-select").selectOption("macOS VoiceOver");
+    await expect(page.locator('[data-verdict-badge="T-AT-STATUS"]')).toHaveText(
+      "Pass",
+    );
+    await expect(
+      page.locator('[data-verdict-badge="T-SPATIAL-NAV"]'),
+    ).toHaveText("Unrun");
+
+    // Verify Save Report to Host Mac button exists
+    await expect(page.locator("#save-report-btn")).toBeVisible();
+    await expect(page.locator("#save-report-btn-bottom")).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+});

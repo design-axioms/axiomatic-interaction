@@ -1,0 +1,1084 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Axiomatic Pillar 3 — Layer 2 Physical-Device Qualification Rig</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./rig.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#stations-root">Skip to test stations</a>
+
+    <header class="rig-header">
+      <div class="rig-header-top">
+        <div>
+          <p class="eyebrow">Axiomatic Pillar 3 &middot; @design-axioms/interaction</p>
+          <h1>Layer 2 Physical-Device Qualification Rig</h1>
+          <p class="subtitle">
+            Self-contained real-hardware verification kit for VoiceOver, TalkBack, Switch Control,
+            Xbox Edge D-pad / B-button, CJK IME, and NVDA/JAWS.
+          </p>
+        </div>
+        <div class="self-audit-box" aria-live="off">
+          <div class="self-audit-row">
+            <span class="badge" id="self-audit-badge">Auditing&hellip;</span>
+            <button type="button" id="refresh-audit-btn" class="btn btn-secondary">
+              Re-run Layer 1a Audit
+            </button>
+          </div>
+          <p class="muted small" id="self-audit-detail">
+            Running read-only <code>auditSnapshot()</code> on stations&hellip;
+          </p>
+        </div>
+      </div>
+
+      <section class="profile-bar" aria-labelledby="profile-heading">
+        <h2 id="profile-heading" class="sr-only">Device and Assistive Technology Profile</h2>
+        <div class="profile-controls">
+          <div class="field">
+            <label for="profile-select">Target Platform / AT Profile</label>
+            <select id="profile-select" name="profile">
+              <option value="macOS VoiceOver">macOS VoiceOver (Safari)</option>
+              <option value="iOS/iPadOS">iOS / iPadOS (Safari VO, Switch Control)</option>
+              <option value="Android">Android (Chrome TalkBack, Back, Gboard)</option>
+              <option value="Xbox Edge">Xbox Edge (D-pad spatial nav, A/B CloseRequest)</option>
+              <option value="Windows NVDA">Windows PC (Edge + NVDA)</option>
+            </select>
+          </div>
+
+          <div class="field field-grow">
+            <label for="device-meta">Device / OS / Browser Build Notes</label>
+            <input
+              type="text"
+              id="device-meta"
+              placeholder="e.g. iPhone 16 Pro iOS 19.2 Safari, or Xbox Series X Edge"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="field-actions">
+            <button type="button" id="copy-report-btn" class="btn btn-primary">
+              Copy Markdown
+            </button>
+            <button type="button" id="save-report-btn" class="btn btn-secondary">
+              Save Report to Host Mac
+            </button>
+            <button type="button" id="reset-results-btn" class="btn btn-secondary">
+              Reset Active Profile
+            </button>
+          </div>
+        </div>
+
+        <div class="env-strip">
+          <span class="env-pill" id="env-detected">Detecting environment&hellip;</span>
+          <span class="env-pill" id="env-capabilities">Checking APIs&hellip;</span>
+          <span class="env-pill env-gap">
+            visionOS / Apple Vision Pro: [Unverified / Gap — hardware pending]
+          </span>
+        </div>
+
+        <p id="save-report-status" class="muted small" style="margin-top: 8px"></p>
+        <p id="rig-global-status" class="sr-only" role="status" aria-live="polite"></p>
+      </section>
+
+      <nav class="station-nav" aria-label="Layer 2 Test Stations">
+        <a class="nav-chip" href="#station-T-HERO-SMOKE">0. T-HERO-SMOKE</a>
+        <a class="nav-chip" href="#station-T-AT-STATUS">1. T-AT-STATUS</a>
+        <a class="nav-chip" href="#station-T-CLOSE-REQ">2. T-CLOSE-REQ</a>
+        <a class="nav-chip" href="#station-T-SPATIAL-NAV">3. T-SPATIAL-NAV</a>
+        <a class="nav-chip" href="#station-T-IME-COMPOSE">4. T-IME-COMPOSE</a>
+        <a class="nav-chip" href="#station-T-SWITCH-SCAN">5. T-SWITCH-SCAN</a>
+        <a class="nav-chip" href="#station-T-HASH-FOCUS">6. T-HASH-FOCUS</a>
+        <a class="nav-chip" href="#report-section">Evidence Export</a>
+      </nav>
+    </header>
+
+    <div class="rig-layout">
+      <main id="stations-root" class="stations-column" tabindex="-1">
+        <!-- STATION 0: T-HERO-SMOKE -->
+        <section
+          id="station-T-HERO-SMOKE"
+          class="station-card"
+          data-station="T-HERO-SMOKE"
+          tabindex="-1"
+          aria-labelledby="heading-T-HERO-SMOKE"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-HERO-SMOKE</span>
+              <h2 id="heading-T-HERO-SMOKE">
+                Station 0: Flagship Investigation Card Smoke Pass
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-HERO-SMOKE">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Run this 5-step smoke pass first on every device. Exercises the flagship Investigation
+            card replica: <strong>Follow</strong> toggle (<code>aria-pressed</code>),
+            <strong>Width</strong> slider (<code>installAdjust</code> + single-pointer step
+            buttons), <strong><code>#hero-session</code></strong> jump link, and
+            <strong>Notes</strong> modal <code>&lt;dialog&gt;</code> with an autofocused
+            <code>&lt;textarea&gt;</code>.
+          </p>
+
+          <div class="specimen-box">
+            <article
+              id="hero-card-replica"
+              class="hero-card-replica"
+              aria-labelledby="hero-card-title"
+            >
+              <div class="station-head" style="margin-bottom: 0">
+                <div>
+                  <span class="station-id">INVESTIGATION #402</span>
+                  <h3 id="hero-card-title">Checkout latency spike in eu-west</h3>
+                </div>
+                <button
+                  type="button"
+                  id="hero-follow-btn"
+                  class="btn btn-secondary"
+                  aria-pressed="false"
+                >
+                  Follow
+                </button>
+              </div>
+
+              <div class="adjust-row">
+                <button
+                  type="button"
+                  id="hero-width-dec"
+                  class="btn btn-secondary"
+                  aria-label="Decrease card width"
+                >
+                  &minus;20px
+                </button>
+                <button
+                  type="button"
+                  id="hero-width-slider"
+                  class="btn btn-slider"
+                  aria-label="Investigation card width"
+                >
+                  Card width: <span id="hero-width-value">520 px</span>
+                </button>
+                <button
+                  type="button"
+                  id="hero-width-inc"
+                  class="btn btn-secondary"
+                  aria-label="Increase card width"
+                >
+                  +20px
+                </button>
+              </div>
+
+              <div class="control-row">
+                <a class="btn btn-secondary" href="#hero-session" id="hero-session-link">
+                  Jump to #session
+                </a>
+                <button type="button" id="hero-open-notes" class="btn btn-primary">
+                  Open Notes
+                </button>
+              </div>
+
+              <section
+                id="hero-session"
+                class="hero-session-target"
+                tabindex="-1"
+                aria-labelledby="hero-session-heading"
+              >
+                <h4 id="hero-session-heading">Active Session Trace</h4>
+                <p>
+                  Destination target for <code>#hero-session</code>. Declares explicit
+                  <code>#hero-session:focus</code> styling so landing remains visible on tap, click,
+                  and keyboard jump.
+                </p>
+              </section>
+            </article>
+
+            <dialog
+              id="hero-notes-dialog"
+              class="l2-dialog"
+              aria-labelledby="hero-notes-title"
+            >
+              <h3 id="hero-notes-title">Investigation Notes</h3>
+              <p>
+                On Android and Xbox, the first Back / B dismisses the on-screen keyboard; the second
+                dismisses this dialog and returns focus to <strong>Open Notes</strong>.
+              </p>
+              <div class="field" style="margin-bottom: 14px">
+                <label for="hero-notes-textarea">Notes</label>
+                <textarea
+                  id="hero-notes-textarea"
+                  rows="3"
+                  placeholder="Type a short note, then press Back / B / Escape..."
+                ></textarea>
+              </div>
+              <div class="control-row">
+                <button type="button" id="hero-notes-close" class="btn btn-primary">
+                  Done
+                </button>
+              </div>
+            </dialog>
+
+            <div class="status-box">
+              <span class="status-label">Hero Card Status:</span>
+              <p id="hero-status-channel" role="status" aria-live="polite" aria-atomic="true">
+                Ready &mdash; toggle Follow, adjust Width, jump to #session, and open/dismiss Notes.
+              </p>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-HERO-SMOKE"></div>
+        </section>
+
+        <!-- STATION 1: T-AT-STATUS -->
+        <section
+          id="station-T-AT-STATUS"
+          class="station-card"
+          data-station="T-AT-STATUS"
+          tabindex="-1"
+          aria-labelledby="heading-T-AT-STATUS"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-AT-STATUS</span>
+              <h2 id="heading-T-AT-STATUS">
+                Status &amp; Speech Announcements (Polite <code>StatusChannel</code> Cadence)
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-AT-STATUS">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Tests <code>Choose</code> (roving tabs), <code>Reorder</code> (<code>installReorder</code>),
+            and <code>Adjust</code> (<code>installAdjust</code> + single-pointer buttons) updating a
+            debounced polite <code>role="status" aria-live="polite"</code> region. Compare VoiceOver
+            Caption Panel, TalkBack, or NVDA Speech Viewer output against the Expected Utterances
+            below.
+          </p>
+
+          <div class="specimen-box">
+            <div class="utterance-box">
+              <h4>Expected Utterances (Compare against AT Caption / Speech Viewer)</h4>
+              <ul class="utterance-list">
+                <li>
+                  <strong>Choose tab (Queue):</strong> Announces <code>"Queue, selected, tab, 2 of 3"</code>
+                  followed (after cadence delay) by
+                  <code>"Selected 'Queue' view. Focus confirmed on 'Queue' tab."</code>
+                </li>
+                <li>
+                  <strong>Reorder (Move Beta up):</strong> Announces
+                  <code>"Moved 'Beta' to position 1 of 3."</code> without dropping focus out of the
+                  Beta row.
+                </li>
+                <li>
+                  <strong>Adjust slider (+25 ms):</strong> Announces
+                  <code>"275 milliseconds"</code> (<code>aria-valuetext</code>) followed by
+                  <code>"Cadence window set to 275 milliseconds (...)."</code>
+                </li>
+              </ul>
+            </div>
+
+            <h3>1a. Choose (Roving Tablist)</h3>
+            <div
+              id="vo-tablist"
+              class="tablist"
+              role="tablist"
+              aria-label="Status channel views"
+            >
+              <button
+                type="button"
+                id="vo-tab-overview"
+                role="tab"
+                aria-selected="true"
+                aria-controls="vo-tabpanel"
+                tabindex="0"
+                class="tab-btn"
+                data-vo-tab="Overview"
+              >
+                Overview
+              </button>
+              <button
+                type="button"
+                id="vo-tab-queue"
+                role="tab"
+                aria-selected="false"
+                aria-controls="vo-tabpanel"
+                tabindex="-1"
+                class="tab-btn"
+                data-vo-tab="Queue"
+              >
+                Queue
+              </button>
+              <button
+                type="button"
+                id="vo-tab-telemetry"
+                role="tab"
+                aria-selected="false"
+                aria-controls="vo-tabpanel"
+                tabindex="-1"
+                class="tab-btn"
+                data-vo-tab="Telemetry"
+              >
+                Telemetry
+              </button>
+            </div>
+            <div
+              id="vo-tabpanel"
+              class="tabpanel"
+              role="tabpanel"
+              aria-labelledby="vo-tab-overview"
+            >
+              Active view: <strong>Overview</strong>. Arrow keys move between tabs while the
+              debounced status region updates politely below.
+            </div>
+
+            <h3>1b. Reorder Queue (<code>installReorder</code>)</h3>
+            <div id="vo-reorder-list" class="reorder-list" role="list" aria-label="Priority queue">
+              <div
+                class="reorder-item"
+                role="listitem"
+                data-reorder-item
+                data-reorder-id="alpha"
+                data-reorder-label="Alpha"
+              >
+                <span class="drag-grip" data-reorder-handle aria-hidden="true">&#8942;&#8942;</span>
+                <span class="reorder-title">Alpha &mdash; Critical path</span>
+                <div class="reorder-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-up
+                    aria-label="Move Alpha up"
+                  >
+                    Move Up
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-down
+                    aria-label="Move Alpha down"
+                  >
+                    Move Down
+                  </button>
+                </div>
+              </div>
+              <div
+                class="reorder-item"
+                role="listitem"
+                data-reorder-item
+                data-reorder-id="beta"
+                data-reorder-label="Beta"
+              >
+                <span class="drag-grip" data-reorder-handle aria-hidden="true">&#8942;&#8942;</span>
+                <span class="reorder-title">Beta &mdash; Layout sync</span>
+                <div class="reorder-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-up
+                    aria-label="Move Beta up"
+                  >
+                    Move Up
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-down
+                    aria-label="Move Beta down"
+                  >
+                    Move Down
+                  </button>
+                </div>
+              </div>
+              <div
+                class="reorder-item"
+                role="listitem"
+                data-reorder-item
+                data-reorder-id="gamma"
+                data-reorder-label="Gamma"
+              >
+                <span class="drag-grip" data-reorder-handle aria-hidden="true">&#8942;&#8942;</span>
+                <span class="reorder-title">Gamma &mdash; Audio check</span>
+                <div class="reorder-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-up
+                    aria-label="Move Gamma up"
+                  >
+                    Move Up
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-reorder-down
+                    aria-label="Move Gamma down"
+                  >
+                    Move Down
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <h3>1c. Adjust Slider (<code>installAdjust</code> + Single-Pointer Parity)</h3>
+            <div class="adjust-row">
+              <button
+                type="button"
+                id="vo-adjust-dec"
+                class="btn btn-secondary"
+                aria-label="Decrease cadence window by 25 ms"
+              >
+                &minus;25 ms
+              </button>
+              <button
+                type="button"
+                id="vo-adjust-slider"
+                class="btn btn-slider"
+                aria-label="Cadence window"
+              >
+                Cadence window: <span id="vo-adjust-value">250 ms</span>
+              </button>
+              <button
+                type="button"
+                id="vo-adjust-inc"
+                class="btn btn-secondary"
+                aria-label="Increase cadence window by 25 ms"
+              >
+                +25 ms
+              </button>
+              <span class="muted small">
+                Controls live debounce delay (0&ndash;500 ms) for the status region below. Drag,
+                use Arrow / Shift+Arrow / Home / End, or tap &minus;/+.
+              </span>
+            </div>
+
+            <div class="status-box">
+              <span class="status-label">Polite StatusChannel (Debounced by Cadence Window):</span>
+              <p id="vo-status-channel" role="status" aria-live="polite" aria-atomic="true">
+                Ready &mdash; interact with tabs, reorder buttons, or slider.
+              </p>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-AT-STATUS"></div>
+        </section>
+
+        <!-- STATION 2: T-CLOSE-REQ -->
+        <section
+          id="station-T-CLOSE-REQ"
+          class="station-card"
+          data-station="T-CLOSE-REQ"
+          tabindex="-1"
+          aria-labelledby="heading-T-CLOSE-REQ"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-CLOSE-REQ</span>
+              <h2 id="heading-T-CLOSE-REQ">
+                Modality-Agnostic <code>CloseRequest</code> &amp; <code>createReturnPolicy</code>
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-CLOSE-REQ">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Tests native <code>&lt;dialog&gt;</code>, <code>&lt;dialog&gt;</code> with
+            <code>&lt;textarea&gt;</code> (OSK-first dismiss), <code>[popover="auto"]</code>,
+            <code>watchCloseRequest({ useCloseWatcher: true })</code>, and a deliberate
+            <strong>Broken <code>&lt;div&gt;</code> Modal (Escape keydown only)</strong> control.
+            Run on a fresh page load (without clicking hash chips first) so Xbox <strong>B</strong>
+            / Android <strong>Back</strong> isn't confounded by in-page hash history; also verify
+            Back still navigates when nothing is open.
+          </p>
+
+          <div class="specimen-box">
+            <div class="control-row">
+              <label class="checkbox-label" for="close-hide-trigger">
+                <input type="checkbox" id="close-hide-trigger" class="big-checkbox" />
+                <span>Hide trigger while open (test <code>createReturnPolicy</code> fallback)</span>
+              </label>
+              <button type="button" id="close-restore-triggers" class="btn btn-secondary" hidden>
+                Restore Hidden Trigger
+              </button>
+            </div>
+
+            <div class="control-row">
+              <button type="button" id="open-native-dialog" class="btn btn-primary">
+                Open Native &lt;dialog&gt;
+              </button>
+              <button type="button" id="open-textarea-dialog" class="btn btn-primary">
+                Open Dialog with &lt;textarea&gt;
+              </button>
+              <button
+                type="button"
+                id="open-native-popover"
+                class="btn btn-primary"
+                popovertarget="l2-native-popover"
+              >
+                Open [popover="auto"]
+              </button>
+              <button type="button" id="open-watcher-sheet" class="btn btn-primary">
+                Open CloseWatcher Sheet
+              </button>
+              <button type="button" id="open-broken-modal" class="btn btn-danger-outline">
+                Open Broken &lt;div&gt; Modal (Escape keydown only)
+              </button>
+              <button type="button" id="close-fallback-target" class="btn btn-secondary">
+                Fallback Focus Target
+              </button>
+            </div>
+
+            <div class="telemetry-mini" id="close-req-readout">
+              Last close channel: <strong>none</strong> &middot; Focus returned to:
+              <strong>none</strong>
+            </div>
+
+            <dialog id="l2-native-dialog" class="l2-dialog" aria-labelledby="l2-dialog-title">
+              <h3 id="l2-dialog-title">Native Modal &lt;dialog&gt;</h3>
+              <p>
+                Wired strictly to native <code>cancel</code> (no Escape fallback shim). Dismiss
+                using Xbox <strong>B</strong>, Android <strong>Back</strong>, iOS VO
+                <strong>Z-scrub</strong>, <strong>Escape</strong>, or the button below.
+              </p>
+              <div class="control-row">
+                <button type="button" id="l2-dialog-inside-btn" class="btn btn-secondary">
+                  Focusable Inside Action
+                </button>
+                <button type="button" id="l2-dialog-close-btn" class="btn btn-primary">
+                  Close Dialog
+                </button>
+              </div>
+            </dialog>
+
+            <dialog
+              id="l2-textarea-dialog"
+              class="l2-dialog"
+              aria-labelledby="l2-textarea-dialog-title"
+            >
+              <h3 id="l2-textarea-dialog-title">Native &lt;dialog&gt; with &lt;textarea&gt;</h3>
+              <p>
+                Verify Android Back / Xbox B dismisses the on-screen keyboard on press 1 and closes
+                the dialog on press 2 without losing focus on return.
+              </p>
+              <div class="field" style="margin-bottom: 14px">
+                <label for="l2-dialog-textarea">Comment</label>
+                <textarea
+                  id="l2-dialog-textarea"
+                  rows="3"
+                  placeholder="Tap here to raise the OSK, then test Back / B..."
+                ></textarea>
+              </div>
+              <div class="control-row">
+                <button type="button" id="l2-textarea-dialog-close" class="btn btn-primary">
+                  Close Textarea Dialog
+                </button>
+              </div>
+            </dialog>
+
+            <div
+              id="l2-native-popover"
+              class="l2-popover"
+              popover="auto"
+              aria-labelledby="l2-popover-title"
+            >
+              <h3 id="l2-popover-title">Native [popover="auto"] Surface</h3>
+              <p>
+                Supports top-layer light dismiss, Escape, Android Back, and Xbox B. Clicking another
+                page control light-dismisses without stealing focus away from that control.
+              </p>
+              <div class="control-row">
+                <button type="button" id="l2-popover-action" class="btn btn-secondary">
+                  Inspect Option
+                </button>
+                <button
+                  type="button"
+                  id="l2-popover-close"
+                  class="btn btn-primary"
+                  popovertarget="l2-native-popover"
+                  popovertargetaction="hide"
+                >
+                  Dismiss Popover
+                </button>
+              </div>
+            </div>
+
+            <section
+              id="l2-watcher-sheet"
+              class="watcher-sheet"
+              aria-labelledby="l2-watcher-title"
+              hidden
+            >
+              <h3 id="l2-watcher-title">
+                Host Surface (<code>watchCloseRequest</code> + <code>useCloseWatcher: true</code>)
+              </h3>
+              <p>
+                Wired directly to <code>watchCloseRequest(..., { useCloseWatcher: true })</code>
+                (installed on open, disposed on close). Dismiss with Android Back, Xbox B, or Escape
+                to observe <code>closewatcher</code> vs <code>escape</code> fallback.
+              </p>
+              <div class="control-row">
+                <button type="button" id="l2-watcher-inside-btn" class="btn btn-secondary">
+                  Sheet Action
+                </button>
+                <button type="button" id="l2-watcher-close-btn" class="btn btn-primary">
+                  Close Sheet
+                </button>
+              </div>
+            </section>
+
+            <div
+              id="l2-broken-modal"
+              class="broken-modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="l2-broken-modal-title"
+              hidden
+            >
+              <div class="broken-modal-card">
+                <h3 id="l2-broken-modal-title">
+                  Broken Control: <code>&lt;div&gt;</code> Modal (Escape <code>keydown</code> only)
+                </h3>
+                <p>
+                  This conventional overlay listens <em>only</em> to
+                  <code>keydown === "Escape"</code> (no <code>&lt;dialog&gt;</code>, no
+                  <code>popover</code>, no <code>CloseWatcher</code>). Record whether Xbox
+                  <strong>B</strong>, Android <strong>Back</strong>, or iOS VoiceOver
+                  <strong>Z-scrub</strong> fails to dismiss it or navigates away.
+                </p>
+                <div class="control-row">
+                  <button type="button" id="l2-broken-modal-close" class="btn btn-primary">
+                    Close Broken Modal (Button)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-CLOSE-REQ"></div>
+        </section>
+
+        <!-- STATION 3: T-SPATIAL-NAV -->
+        <section
+          id="station-T-SPATIAL-NAV"
+          class="station-card"
+          data-station="T-SPATIAL-NAV"
+          tabindex="-1"
+          aria-labelledby="heading-T-SPATIAL-NAV"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-SPATIAL-NAV</span>
+              <h2 id="heading-T-SPATIAL-NAV">
+                Spatial Navigation Ray-Casting &amp; Non-Overlapping <code>AttachAction</code>
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-SPATIAL-NAV">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Tests Xbox Edge D-pad ray-casting &amp; <strong>A</strong> activation across a roving
+            <code>tabindex</code> (<code>linear</code>) tab strip with adjacent non-overlapping
+            <code>AttachAction</code> siblings (<code>Open &#8599;</code>) and a <code>More</code>
+            popover trigger. Raw key events are logged below so you can distinguish browser D-pad
+            ray-casting from JS Arrow roving.
+          </p>
+
+          <div class="specimen-box">
+            <div class="spatial-toolbar">
+              <div
+                id="spatial-tablist"
+                class="spatial-tablist"
+                role="tablist"
+                aria-label="Source files"
+              >
+                <div class="tab-unit">
+                  <button
+                    type="button"
+                    id="sp-tab-index"
+                    role="tab"
+                    aria-selected="true"
+                    tabindex="0"
+                    class="tab-btn"
+                    data-sp-file="src/index.ts"
+                  >
+                    src/index.ts
+                  </button>
+                  <button
+                    type="button"
+                    id="sp-open-index"
+                    class="btn btn-attach"
+                    data-sp-open="src/index.ts"
+                    aria-label="Open src/index.ts in new view"
+                  >
+                    Open &#8599;
+                  </button>
+                </div>
+
+                <div class="tab-unit">
+                  <button
+                    type="button"
+                    id="sp-tab-shims"
+                    role="tab"
+                    aria-selected="false"
+                    tabindex="-1"
+                    class="tab-btn"
+                    data-sp-file="src/shims.ts"
+                  >
+                    src/shims.ts
+                  </button>
+                  <button
+                    type="button"
+                    id="sp-open-shims"
+                    class="btn btn-attach"
+                    data-sp-open="src/shims.ts"
+                    aria-label="Open src/shims.ts in new view"
+                  >
+                    Open &#8599;
+                  </button>
+                </div>
+
+                <div class="tab-unit">
+                  <button
+                    type="button"
+                    id="sp-tab-auditor"
+                    role="tab"
+                    aria-selected="false"
+                    tabindex="-1"
+                    class="tab-btn"
+                    data-sp-file="src/auditor.ts"
+                  >
+                    src/auditor.ts
+                  </button>
+                  <button
+                    type="button"
+                    id="sp-open-auditor"
+                    class="btn btn-attach"
+                    data-sp-open="src/auditor.ts"
+                    aria-label="Open src/auditor.ts in new view"
+                  >
+                    Open &#8599;
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="sp-more-btn"
+                class="btn btn-secondary"
+                popovertarget="sp-more-popover"
+              >
+                More &#9662;
+              </button>
+            </div>
+
+            <div
+              id="sp-more-popover"
+              class="l2-popover"
+              popover="auto"
+              aria-labelledby="sp-more-heading"
+            >
+              <h3 id="sp-more-heading">Overflow Files</h3>
+              <div class="control-row">
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  data-sp-pick="docs/INTERACTION-IR.md"
+                >
+                  docs/INTERACTION-IR.md
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  data-sp-pick="docs/MODALITY-STUDY.md"
+                >
+                  docs/MODALITY-STUDY.md
+                </button>
+              </div>
+            </div>
+
+            <div class="telemetry-mini" id="spatial-readout">
+              Selected file: <strong>src/index.ts</strong> &middot; Last AttachAction:
+              <strong>none</strong>
+            </div>
+            <div class="telemetry-mini" id="spatial-key-readout">
+              Last raw key event in strip: <strong>(none)</strong>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-SPATIAL-NAV"></div>
+        </section>
+
+        <!-- STATION 4: T-IME-COMPOSE -->
+        <section
+          id="station-T-IME-COMPOSE"
+          class="station-card"
+          data-station="T-IME-COMPOSE"
+          tabindex="-1"
+          aria-labelledby="heading-T-IME-COMPOSE"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-IME-COMPOSE</span>
+              <h2 id="heading-T-IME-COMPOSE">
+                CJK / Dead-Key IME Composition Guard (<code>isComposing</code> &amp;
+                <code>keyCode === 229</code>)
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-IME-COMPOSE">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Type with Japanese/Chinese/Korean or dead-key IME in the fields below inside an active
+            shortcut &amp; dismissal scope. Pressing <strong>Escape</strong>,
+            <strong>Arrow</strong>, <code>k</code>, or <code>/</code> mid-composition must operate
+            on the IME candidate window <em>without</em> firing the wired shortcut or dismissing the
+            armed banner. Outside composition, <code>/</code> and <code>k</code> fire the shortcut
+            readout below and <code>Escape</code> dismisses the banner.
+          </p>
+
+          <div class="specimen-box" id="ime-scope-box">
+            <div class="control-row">
+              <button type="button" id="ime-toggle-banner" class="btn btn-secondary">
+                Arm Escape-Dismissible Banner
+              </button>
+              <span class="env-pill" id="ime-state-pill">Composition: idle</span>
+              <span class="env-pill" id="ime-shortcut-feedback">Shortcut: idle</span>
+            </div>
+
+            <div id="ime-dismissible-banner" class="ime-banner" hidden>
+              <span>
+                <strong>Armed dismissal context:</strong> Press Escape <em>while composing</em>
+                (must stay open) vs. <em>after committing</em> (should close).
+              </span>
+              <button type="button" id="ime-banner-close" class="btn btn-secondary">
+                Close Banner
+              </button>
+            </div>
+
+            <div class="ime-fields">
+              <div class="field">
+                <label for="ime-input">Single-line Input (try CJK or Option+e dead-key)</label>
+                <input
+                  type="text"
+                  id="ime-input"
+                  placeholder="Type nihongo / pinyin / hangul / accent..."
+                  autocomplete="off"
+                />
+              </div>
+              <div class="field">
+                <label for="ime-textarea">Multi-line Textarea (inside shortcut scope)</label>
+                <textarea
+                  id="ime-textarea"
+                  rows="3"
+                  placeholder="Test Enter / Escape / ArrowRight / k / / during IME..."
+                ></textarea>
+              </div>
+            </div>
+
+            <div class="telemetry-grid" aria-live="off">
+              <div class="metric-tile">
+                <span class="metric-k">compositionstart / update / end</span>
+                <strong id="ime-counts">0 / 0 / 0</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k">Active composition text</span>
+                <strong id="ime-buffer">&mdash;</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k">Last keydown (isComposing / keyCode)</span>
+                <strong id="ime-last-key">&mdash;</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k">Shortcuts blocked (IME) / fired (idle)</span>
+                <strong id="ime-shortcut-counts">0 / 0</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-IME-COMPOSE"></div>
+        </section>
+
+        <!-- STATION 5: T-SWITCH-SCAN -->
+        <section
+          id="station-T-SWITCH-SCAN"
+          class="station-card"
+          data-station="T-SWITCH-SCAN"
+          tabindex="-1"
+          aria-labelledby="heading-T-SWITCH-SCAN"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-SWITCH-SCAN</span>
+              <h2 id="heading-T-SWITCH-SCAN">
+                Switch Control Group Scan &amp; <code>Reorder</code> Boundary Focus Handoff
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-SWITCH-SCAN">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Toggle between <strong>Semantic Regions</strong> (<code>&lt;nav&gt;</code>,
+            <code>&lt;section aria-labelledby&gt;</code>, <code>&lt;article aria-labelledby&gt;</code>)
+            and <strong>Flat &lt;div&gt; Soup</strong> with <em>identical button controls</em> so
+            only Region grouping differs. Verify iOS Switch Control item-grouping behavior plus
+            <code>installReorder</code> boundary focus handoff when moving Step 2 to position 1.
+          </p>
+
+          <div class="specimen-box">
+            <div class="control-row">
+              <button
+                type="button"
+                id="switch-mode-semantic"
+                class="btn btn-secondary"
+                aria-pressed="true"
+              >
+                Semantic Regions Mode
+              </button>
+              <button
+                type="button"
+                id="switch-mode-flat"
+                class="btn btn-secondary"
+                aria-pressed="false"
+              >
+                Flat &lt;div&gt; Soup Mode
+              </button>
+              <span class="env-pill" id="switch-stats-pill">Computing scan steps&hellip;</span>
+            </div>
+
+            <div id="switch-specimen-host" class="switch-host"></div>
+
+            <div class="status-box">
+              <span class="status-label">Switch Reorder Status:</span>
+              <p id="switch-status-channel" role="status" aria-live="polite" aria-atomic="true">
+                Move Step 2 up to position 1 and confirm focus hands off to Move Down instead of
+                dropping to document.body.
+              </p>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-SWITCH-SCAN"></div>
+        </section>
+
+        <!-- STATION 6: T-HASH-FOCUS -->
+        <section
+          id="station-T-HASH-FOCUS"
+          class="station-card"
+          data-station="T-HASH-FOCUS"
+          tabindex="-1"
+          aria-labelledby="heading-T-HASH-FOCUS"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">T-HASH-FOCUS</span>
+              <h2 id="heading-T-HASH-FOCUS">
+                <code>#hash</code> Destination Focus Landing (<code>:focus</code> vs.
+                <code>:focus-visible</code>-only)
+              </h2>
+            </div>
+            <span class="verdict-pill" data-verdict-badge="T-HASH-FOCUS">Unrun</span>
+          </div>
+          <p class="station-goal">
+            Activate both links via touch tap, VoiceOver/TalkBack/NVDA, and Xbox <strong>A</strong>.
+            (Desktop mouse-click engine parity is already covered in Layer 1b Playwright.) Record
+            actual focus, visible ring, viewport landing, and AT reading position as observations.
+            Note: <code>#l2-dest-visible-only</code> intentionally triggers an advisory Layer 1a
+            <code>I8 WARN</code>.
+          </p>
+
+          <div class="specimen-box">
+            <div class="control-row">
+              <a class="btn btn-primary" href="#l2-dest-good" id="hash-link-good">
+                Jump to #l2-dest-good (explicit :focus)
+              </a>
+              <a class="btn btn-secondary" href="#l2-dest-visible-only" id="hash-link-visible-only">
+                Jump to #l2-dest-visible-only (:focus-visible only)
+              </a>
+            </div>
+
+            <div class="telemetry-mini" id="hash-readout">
+              location.hash: <strong>(none)</strong> &middot; activeElement:
+              <strong>(none)</strong> &middot; :focus / :focus-visible: <strong>&mdash;</strong>
+            </div>
+
+            <div class="hash-targets">
+              <section
+                id="l2-dest-good"
+                class="hash-target hash-target-good"
+                tabindex="-1"
+                aria-labelledby="l2-dest-good-h"
+              >
+                <h3 id="l2-dest-good-h">Destination A: Explicit <code>:focus</code> Rule</h3>
+                <p>
+                  Declares <code>#l2-dest-good:focus</code> directly. Record whether focus landing
+                  remains visible on touch, screen reader, and gamepad activation.
+                </p>
+              </section>
+
+              <section
+                id="l2-dest-visible-only"
+                class="hash-target hash-target-visible-only"
+                tabindex="-1"
+                aria-labelledby="l2-dest-vis-h"
+              >
+                <h3 id="l2-dest-vis-h">
+                  Destination B: <code>:focus-visible</code>-Only Rule (Comparison Control)
+                </h3>
+                <p>
+                  Declares <em>only</em> <code>#l2-dest-visible-only:focus-visible</code>. Observe
+                  whether pointer or touch activation suppresses the focus indicator on this engine.
+                </p>
+              </section>
+            </div>
+          </div>
+
+          <div class="recorder" data-recorder="T-HASH-FOCUS"></div>
+        </section>
+
+        <!-- EVIDENCE REPORT EXPORT SECTION -->
+        <section
+          id="report-section"
+          class="station-card"
+          tabindex="-1"
+          aria-labelledby="report-heading"
+        >
+          <div class="station-head">
+            <div>
+              <span class="station-id">EVIDENCE EXPORT</span>
+              <h2 id="report-heading">Markdown Evidence Report</h2>
+            </div>
+            <div class="control-row">
+              <button type="button" id="copy-report-btn-bottom" class="btn btn-primary">
+                Copy Markdown
+              </button>
+              <button type="button" id="save-report-btn-bottom" class="btn btn-secondary">
+                Save Report to Host Mac
+              </button>
+            </div>
+          </div>
+          <p class="station-goal">
+            On Xbox Edge, iOS, or Android served via <code>pnpm layer2:serve</code>, tap
+            <strong>Save Report to Host Mac</strong> to write directly to
+            <code>layer2/reports/&lt;timestamp&gt;-&lt;platform&gt;.md</code>. Or copy from the
+            textarea below and paste into <code>docs/LAYER-2-EVIDENCE.md</code>.
+          </p>
+          <div class="field">
+            <label for="evidence-markdown">Generated Markdown Evidence</label>
+            <textarea id="evidence-markdown" rows="16" readonly></textarea>
+          </div>
+        </section>
+      </main>
+
+      <aside class="telemetry-column" aria-labelledby="telemetry-heading">
+        <div class="telemetry-panel">
+          <div class="telemetry-head">
+            <h2 id="telemetry-heading">Live Telemetry</h2>
+            <button type="button" id="clear-log-btn" class="btn btn-secondary">Clear Log</button>
+          </div>
+
+          <div class="focus-now" aria-live="off">
+            <div class="focus-now-label">Current <code>document.activeElement</code></div>
+            <div class="focus-now-value" id="live-active-el">(none)</div>
+          </div>
+
+          <ol id="telemetry-log" class="telemetry-log" aria-label="Interaction event log"></ol>
+        </div>
+      </aside>
+    </div>
+  </body>
+</html>

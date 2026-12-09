@@ -1,0 +1,5 @@
+node_modules/
+.local/
+packages/interaction/dist/
+layer2/dist/
+pnpm-lock.yaml
