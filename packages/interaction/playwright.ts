@@ -93,6 +93,7 @@ function loadAuditorIife(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(here, "auditor.iife.js"),
+    path.resolve(here, "../auditor.iife.js"),
     path.resolve(here, "dist/auditor.iife.js"),
     path.resolve(here, "../dist/auditor.iife.js"),
   ];
