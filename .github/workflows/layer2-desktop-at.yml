@@ -42,10 +42,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build && pnpm layer2:build
       - run: pnpm exec playwright install chromium
-      - name: Setup Guidepup NVDA
-        uses: guidepup/setup-action@0.21.0
       - name: Install @guidepup/guidepup for runner
         run: npm install --no-save @guidepup/guidepup
+      - name: Setup Guidepup NVDA
+        uses: guidepup/setup-action@0.21.0
+      - name: Ensure NVDA assets installed in project
+        run: npx -y @guidepup/setup install
       - name: Run NVDA Layer 2 Smoke
         run: node scripts/layer2-ci/nvda-smoke.ts
       - name: Upload NVDA Speech Log Artifact
@@ -72,10 +74,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build && pnpm layer2:build
-      - name: Setup Guidepup VoiceOver
-        uses: guidepup/setup-action@0.21.0
       - name: Install @guidepup/guidepup for runner
         run: npm install --no-save @guidepup/guidepup
+      - name: Setup Guidepup VoiceOver
+        uses: guidepup/setup-action@0.21.0
       - name: Run VoiceOver + Safari Layer 2 Smoke
         run: node scripts/layer2-ci/voiceover-smoke.ts
       - name: Upload VoiceOver Speech Log Artifact

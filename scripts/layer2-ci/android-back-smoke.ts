@@ -67,7 +67,11 @@ async function main(): Promise<void> {
     const context = await device.launchBrowser();
 
     try {
-      const page = await context.newPage();
+      let page = context.pages()[0];
+      if (!page) {
+        await sleep(500);
+        page = context.pages()[0] ?? (await context.newPage());
+      }
       await page.goto(rigUrl, { waitUntil: "networkidle" });
       await sleep(500);
 
