@@ -3,7 +3,7 @@
  * Layer 2 Automated Android System Back (`KEYCODE_BACK`) Verification Runner.
  *
  * Designed for GitHub Actions `ubuntu-latest` + `reactivecircus/android-emulator-runner@v2`
- * (API 35, x86_64). Serves `layer2/dist/` locally, maps the port into the
+ * (API 36, x86_64, Chrome 133+ with `CloseWatcher` enabled). Serves `layer2/dist/` locally, maps the port into the
  * emulator via `adb reverse`, launches Chrome on Android via Playwright's
  * `_android` driver, opens each overlay in `T-CLOSE-REQ`, sends real Android
  * `input keyevent 4` (`KEYCODE_BACK`), and records whether native surfaces

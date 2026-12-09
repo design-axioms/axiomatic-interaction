@@ -102,7 +102,9 @@ async function main(): Promise<void> {
     await page.mouse.click(20, 20);
     await page.waitForTimeout(800);
 
-    // 1. T-HERO-SMOKE: Follow toggle + Notes dialog open/Escape close via OS keys
+    // 1. T-HERO-SMOKE: Follow toggle + Notes dialog open/Escape close via OS keys.
+    // Because #hero-notes-textarea has autofocus, NVDA enters Focus Mode inside the
+    // dialog; the first Escape exits Focus Mode and the second dismisses <dialog>.
     await nvda.clearSpokenPhraseLog();
     await page.locator("#hero-follow-btn").focus();
     await page.waitForTimeout(400);
@@ -111,24 +113,34 @@ async function main(): Promise<void> {
     await page.locator("#hero-open-notes").focus();
     await page.waitForTimeout(300);
     await withTimeout(nvda.press("Enter"), 4000, "nvda.press(Enter)");
+    await page.waitForTimeout(500);
+    await withTimeout(nvda.press("Escape"), 4000, "nvda.press(Escape 1)");
     await page.waitForTimeout(400);
-    await withTimeout(nvda.press("Escape"), 4000, "nvda.press(Escape)");
-    await page.waitForTimeout(400);
+    if (await page.locator("#hero-notes-dialog").isVisible()) {
+      await withTimeout(nvda.press("Escape"), 4000, "nvda.press(Escape 2)");
+      await page.waitForTimeout(400);
+    }
+    const heroDialogClosed = await page
+      .locator("#hero-notes-dialog")
+      .isHidden();
     const heroSpoken = await nvda.spokenPhraseLog();
     stationLogs["T-HERO-SMOKE"] = heroSpoken;
     const heroJoined = heroSpoken.join(" | ").toLowerCase();
     assertions.push({
       station: "T-HERO-SMOKE",
-      ok: heroSpoken.length > 0 && heroJoined.includes("follow"),
-      detail: `Captured ${heroSpoken.length} NVDA utterance(s)`,
+      ok:
+        heroDialogClosed &&
+        heroSpoken.length > 0 &&
+        heroJoined.includes("follow"),
+      detail: `dialogClosed=${heroDialogClosed}, captured ${heroSpoken.length} NVDA utterance(s)`,
     });
 
-    // 2. T-AT-STATUS: Activate Queue tab (updates polite status region) + native range
+    // 2. T-AT-STATUS: Activate Queue tab (updates polite status region after 250ms debounce) + native range
     await nvda.clearSpokenPhraseLog();
     await page.locator("#vo-tab-queue").focus();
     await page.waitForTimeout(400);
     await withTimeout(nvda.press("Enter"), 4000, "nvda.press(Enter queue tab)");
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(900);
     await page.locator("#vo-adjust-slider").focus();
     await page.waitForTimeout(400);
     await withTimeout(nvda.press("ArrowRight"), 4000, "nvda.press(ArrowRight)");
@@ -143,9 +155,7 @@ async function main(): Promise<void> {
         (statusJoined.includes("queue") ||
           statusJoined.includes("cadence") ||
           statusJoined.includes("slider") ||
-          statusJoined.includes("width") ||
-          statusJoined.includes("410") ||
-          statusJoined.includes("420")),
+          statusJoined.includes("selected")),
       detail: `Captured ${statusSpoken.length} NVDA utterance(s)`,
     });
 
@@ -155,16 +165,40 @@ async function main(): Promise<void> {
     await page.waitForTimeout(300);
     await withTimeout(nvda.press("Enter"), 4000, "nvda.press(Enter dialog)");
     await page.waitForTimeout(400);
-    await withTimeout(nvda.press("Escape"), 4000, "nvda.press(Escape dialog)");
+    await withTimeout(
+      nvda.press("Escape"),
+      4000,
+      "nvda.press(Escape dialog 1)",
+    );
     await page.waitForTimeout(400);
+    if (await page.locator("#l2-native-dialog").isVisible()) {
+      await withTimeout(
+        nvda.press("Escape"),
+        4000,
+        "nvda.press(Escape dialog 2)",
+      );
+      await page.waitForTimeout(400);
+    }
     const dialogClosed = await page.locator("#l2-native-dialog").isHidden();
 
     await page.locator("#open-native-popover").focus();
     await page.waitForTimeout(300);
     await withTimeout(nvda.press("Enter"), 4000, "nvda.press(Enter popover)");
     await page.waitForTimeout(400);
-    await withTimeout(nvda.press("Escape"), 4000, "nvda.press(Escape popover)");
+    await withTimeout(
+      nvda.press("Escape"),
+      4000,
+      "nvda.press(Escape popover 1)",
+    );
     await page.waitForTimeout(400);
+    if (await page.locator("#l2-native-popover").isVisible()) {
+      await withTimeout(
+        nvda.press("Escape"),
+        4000,
+        "nvda.press(Escape popover 2)",
+      );
+      await page.waitForTimeout(400);
+    }
     const popoverClosed = await page.locator("#l2-native-popover").isHidden();
 
     const closeSpoken = await nvda.spokenPhraseLog();
