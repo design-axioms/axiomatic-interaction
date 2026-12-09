@@ -1,28 +1,59 @@
 # `@design-axioms/interaction`
 
-Experimental: non-invasive Web-Native Interaction Semantics auditor (`I1`–`I10`) and four narrow Baseline-gap shims. Zero runtime dependencies; independent peer to `@design-axioms/color` and `@design-axioms/layout`.
+Dev-time Playwright and browser auditor for web-native interaction semantics, paired with copyable HTML/CSS patterns. Independent peer to `@design-axioms/color` and `@design-axioms/layout`.
 
-## Authoring Model
+`@design-axioms/interaction` ships **zero client runtime code** into your production bundle: install it as a `devDependency`, write standard Baseline HTML (`<a href>`, `<button>`, `<input type="radio">`, `<input type="range">`, `<dialog>`, `[popover="auto"]`, `aria-pressed`, `aria-disabled`), and audit rendered pages in Playwright CI.
 
-Write standard Baseline 2026 HTML (`<a href>`, `<button>`, `<dialog>`, `popover="auto"`, `aria-pressed`, native landmarks) — no wrapper component or interaction DSL required.
+## Install
 
-### 1. Non-Invasive Auditor (`@design-axioms/interaction/auditor`)
-
-```ts
-import { auditSnapshot, validateTier2IR } from "@design-axioms/interaction/auditor";
-
-const report = auditSnapshot(document.querySelector("main") ?? document.body);
-// Behavioral invariants without runtime evidence explicitly report status: "not-probed".
+```bash
+pnpm add -D @design-axioms/interaction
 ```
 
-### 2. Narrow Baseline-Gap Shims (`@design-axioms/interaction/shims`)
+## Playwright CI Audit (`@design-axioms/interaction`)
 
-Import only the helpers needed for explicit Baseline 2026 gaps:
+```ts
+import { expect, test } from "@playwright/test";
+import { audit } from "@design-axioms/interaction";
 
-- `createReturnPolicy(steps, options?)` — ordered fallback focus recovery when an overlay outlives its trigger (`I6`).
-- `watchCloseRequest(element, onClose, options?)` — unified `dialog` `cancel` + `popover` `toggle` + optional `CloseWatcher` + IME-guarded `Escape` (`I3`, `I7`).
-- `installAdjust(element, config)` — `role="slider"` + pointer capture + `touch-action: none` + `Arrow`/`Shift`/`Home`/`End` parity (`Q4`, `I7`).
-- `installReorder(listEl, config)` — discrete `Move Up`/`Move Down` buttons + optional pointer drag + `moveBefore` + boundary focus handoff + polite `StatusChannel` (`Q4`, `I6`, `I7`).
+test("page meets web-native interaction rules", async ({ page }) => {
+  await page.goto("http://localhost:4321/");
+
+  // Layer 1a (default): strictly read-only static snapshot on document.body
+  const staticReport = await audit(page);
+  expect(staticReport.passed).toBe(true);
+  expect(staticReport.domUnchanged).toBe(true);
+
+  // Layer 1b (opt-in): live resize, overlay dismissal, explore-without-commit, focus return
+  const probedReport = await audit(page, { probe: true });
+  expect(probedReport.passed).toBe(true);
+});
+```
+
+Every rule reports:
+
+- `id`: descriptive kebab-case identifier (`no-nested-interactive`, `semantic-controls-and-toggles`, `native-close-request`, `explore-without-commit`, `state-survives-resize`, `focus-survives-close`, `pointer-drag-parity`, `hash-target-visible`, `target-size-minimum`, `read-only-audit`)
+- `category`: `"normative-spec"` (HTML / WAI-ARIA / WCAG requirement), `"axiomatic-policy"` (opinionated web-native discipline), or `"model-advisory"` (coarse-input / ergonomic advisory)
+- `scope`: `"static"` or `"behavioral"` (behavioral rules always report `"not-probed"` unless `{ probe: true }` supplies observed evidence)
+- `status`: `"pass" | "warn" | "fail" | "not-probed"`
+
+## Browser-Side Snapshot API (`@design-axioms/interaction/auditor`)
+
+For custom harnesses or in-page diagnostics, import the read-only browser functions directly:
+
+```ts
+import {
+  auditSnapshot,
+  serializeAuditSnapshot,
+} from "@design-axioms/interaction/auditor";
+
+const raw = auditSnapshot(document.body);
+const jsonReport = serializeAuditSnapshot(raw); // pure JSON, zero DOM handles
+```
+
+## Patterns & Recipes
+
+Runtime shims (`createReturnPolicy`, `watchCloseRequest`, `installAdjust`, `installReorder`) have been retired in favor of native HTML/CSS patterns and small operation-specific recipes documented in [`docs/PATTERNS.md`](../../docs/PATTERNS.md).
 
 ## License
 

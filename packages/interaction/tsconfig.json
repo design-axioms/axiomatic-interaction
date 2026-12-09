@@ -3,12 +3,12 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist",
-    "types": [],
+    "types": ["node"],
     "noEmit": false,
     "rewriteRelativeImportExtensions": true,
     "declaration": true,
     "emitDeclarationOnly": true,
     "noEmitOnError": true
   },
-  "include": ["index.ts", "auditor.ts", "shims.ts"]
+  "include": ["index.ts", "auditor.ts", "playwright.ts"]
 }

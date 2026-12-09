@@ -25,6 +25,10 @@ importers:
         version: 7.0.2
 
   packages/interaction:
+    dependencies:
+      dom-accessibility-api:
+        specifier: ^0.7.1
+        version: 0.7.1
     devDependencies:
       esbuild:
         specifier: 0.28.2
@@ -319,6 +323,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  dom-accessibility-api@0.7.1:
+    resolution: {integrity: sha512-vdnCeZD+3wZ+8h8xXL/ZtBlvvoobOFyPzSiIfO6sGOZDqjFx4aLMAjZhl4rawj5xYz3UwP6Tgvyh0iH4IOCVnQ==}
+
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
     engines: {node: '>=18'}
@@ -494,6 +501,8 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
+
+  dom-accessibility-api@0.7.1: {}
 
   esbuild@0.28.2:
     optionalDependencies:

@@ -1,0 +1,581 @@
+/**
+ * Node-side Playwright audit harness for `@design-axioms/interaction`.
+ *
+ * Injects the bundled read-only browser auditor into a Playwright `Page`,
+ * optionally drives real Layer 1b behavioral probes (resize survival,
+ * overlay dismissal, explore-without-commit, focus return, and button
+ * label-swap checks), and returns a pure JSON-serializable `AuditReport`.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  ObservedRuntimeEvidence,
+  SerializedAuditSnapshot,
+} from "./auditor.ts";
+
+/** Minimal structural subset of Playwright's `Page` so consumers need no extra runtime coupling. */
+export interface PlaywrightLocatorLike {
+  first(): PlaywrightLocatorLike;
+  click(options?: { timeout?: number }): Promise<void>;
+  focus(options?: { timeout?: number }): Promise<void>;
+}
+
+export interface PlaywrightPageLike {
+  evaluate<R, Arg = unknown>(
+    fn: (arg: Arg) => R | Promise<R>,
+    arg?: Arg,
+  ): Promise<R>;
+  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
+  locator(selector: string): PlaywrightLocatorLike;
+  keyboard: {
+    press(key: string): Promise<void>;
+  };
+  viewportSize(): { width: number; height: number } | null;
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
+  waitForTimeout(timeout: number): Promise<void>;
+}
+
+export interface AuditOptions {
+  /** CSS selector for the audited root element. Defaults to `"body"` (includes header, nav, main, footer). */
+  readonly root?: string;
+  /** Run live Layer 1b behavioral probes (resize survival, overlay close/explore/focus-return). Default: `false`. */
+  readonly probe?: boolean;
+  /** Also click safe non-navigation toggle buttons to check for label-swapping invokes. Default: `false`. */
+  readonly probeClicks?: boolean;
+  /** Narrow viewport width used for `state-survives-resize` probing. Default: `360`. */
+  readonly narrowWidth?: number;
+}
+
+export interface AuditProbeSummary {
+  readonly enabled: boolean;
+  readonly resizeChecked: boolean;
+  readonly overlayProbed: boolean;
+  readonly overlayNote: string;
+  readonly labelSwapButtonsChecked: number;
+  readonly observed: ObservedRuntimeEvidence;
+}
+
+export interface AuditReport extends SerializedAuditSnapshot {
+  readonly url: string;
+  readonly title: string;
+  readonly rootSelector: string;
+  readonly layer: "1a-static" | "1b-probed";
+  readonly probes?: AuditProbeSummary;
+}
+
+interface BrowserAuditorGlobal {
+  auditSnapshot(stageEl: Element, observed?: ObservedRuntimeEvidence): unknown;
+  serializeAuditSnapshot(snapshot: unknown): SerializedAuditSnapshot;
+  recoverAuditSurface(stageEl: Element): {
+    readonly stops: readonly {
+      readonly el: HTMLElement;
+      readonly nonSemantic: boolean;
+      readonly nativelyDisabled: boolean;
+      readonly role: string;
+      readonly accName: string;
+    }[];
+    readonly overlays: readonly {
+      readonly el: HTMLElement;
+      readonly open: boolean;
+      readonly modal: boolean;
+    }[];
+  };
+  getAccessibleName(el: Element): string;
+  isElementVisible(el: Element | null | undefined): boolean;
+}
+
+let cachedIife: string | null = null;
+
+function loadAuditorIife(): string {
+  if (cachedIife !== null) return cachedIife;
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "auditor.iife.js"),
+    path.resolve(here, "dist/auditor.iife.js"),
+    path.resolve(here, "../dist/auditor.iife.js"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      cachedIife = fs.readFileSync(candidate, "utf8");
+      return cachedIife;
+    }
+  }
+  throw new Error(
+    `Could not locate auditor.iife.js (checked: ${candidates.join(", ")}). Run \`pnpm build\` first.`,
+  );
+}
+
+async function waitFrames(page: PlaywrightPageLike): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const timer = setTimeout(finish, 60);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            clearTimeout(timer);
+            finish();
+          }),
+        );
+      }),
+  );
+}
+
+async function ensureAuditorLoaded(page: PlaywrightPageLike): Promise<void> {
+  const iife = loadAuditorIife();
+  await page.evaluate((code: string) => {
+    const win = window as unknown as {
+      __axmLoadedAuditor?: BrowserAuditorGlobal;
+    };
+    if (!win.__axmLoadedAuditor) {
+      const fn = new Function(
+        `${code}\nreturn __axmAuditor;`,
+      ) as () => BrowserAuditorGlobal;
+      win.__axmLoadedAuditor = fn();
+    }
+  }, iife);
+}
+
+async function runSerializedSnapshot(
+  page: PlaywrightPageLike,
+  rootSelector: string,
+  observed: ObservedRuntimeEvidence,
+): Promise<{
+  readonly url: string;
+  readonly title: string;
+  readonly snapshot: SerializedAuditSnapshot;
+}> {
+  return page.evaluate(
+    ({ sel, obs }: { sel: string; obs: ObservedRuntimeEvidence }) => {
+      const api = (
+        window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+      ).__axmLoadedAuditor;
+      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+      const raw = api.auditSnapshot(root, obs);
+      return {
+        url: location.href,
+        title: document.title,
+        snapshot: api.serializeAuditSnapshot(raw),
+      };
+    },
+    { sel: rootSelector, obs: observed },
+  );
+}
+
+/**
+ * Audit a rendered Playwright `Page` for web-native interaction semantics.
+ *
+ * By default (`probe: false`), runs strictly read-only Layer 1a checks on
+ * `document.body` and returns serializable JSON (with behavioral rules reported
+ * honestly as `"not-probed"`). Pass `{ probe: true }` to execute real
+ * resize, overlay dismissal, explore-without-commit, and focus-return probes.
+ */
+export async function audit(
+  page: PlaywrightPageLike,
+  options: AuditOptions = {},
+): Promise<AuditReport> {
+  const rootSelector = options.root ?? "body";
+  const runClickProbes = options.probeClicks === true;
+  const runProbes = options.probe === true || runClickProbes;
+  const narrowWidth = options.narrowWidth ?? 360;
+
+  await ensureAuditorLoaded(page);
+  await waitFrames(page);
+
+  const staticRun = await runSerializedSnapshot(page, rootSelector, {});
+  if (!runProbes) {
+    return {
+      url: staticRun.url,
+      title: staticRun.title,
+      rootSelector,
+      layer: "1a-static",
+      ...staticRun.snapshot,
+    };
+  }
+
+  let observed: ObservedRuntimeEvidence = {
+    observerMutatedDom: staticRun.snapshot.domUnchanged === false,
+  };
+
+  // Probe 1: Viewport resize survival (tracks stops + selected/current/pressed/checked/:checked state)
+  const originalViewport = page.viewportSize() ?? { width: 1280, height: 900 };
+  const captureState = async () =>
+    page.evaluate((sel: string) => {
+      const api = (
+        window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+      ).__axmLoadedAuditor;
+      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+      const stops = api
+        .recoverAuditSurface(root)
+        .stops.filter((s) => !s.nonSemantic && !s.nativelyDisabled).length;
+      const stateItems: string[] = [];
+      for (const el of root.querySelectorAll(
+        "[aria-selected='true'], [aria-current='true'], [aria-current='page'], [aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked, input[type='checkbox']:checked",
+      )) {
+        const name =
+          api.getAccessibleName(el) ||
+          el.id ||
+          (el as HTMLInputElement).value ||
+          el.tagName.toLowerCase();
+        const kind =
+          el.getAttribute("aria-selected") === "true"
+            ? "selected"
+            : el.getAttribute("aria-current")
+              ? `current=${el.getAttribute("aria-current")}`
+              : el.getAttribute("aria-pressed") === "true"
+                ? "pressed"
+                : "checked";
+        stateItems.push(`${kind}:${name}`);
+      }
+      return { stops, stateItems };
+    }, rootSelector);
+
+  const beforeResize = await captureState();
+  await page.setViewportSize({
+    width: narrowWidth,
+    height: originalViewport.height,
+  });
+  await waitFrames(page);
+  await page.waitForTimeout(80);
+  const afterResize = await captureState();
+  await page.setViewportSize(originalViewport);
+  await waitFrames(page);
+  await page.waitForTimeout(80);
+
+  if (beforeResize.stops > 0 && afterResize.stops === 0) {
+    observed = {
+      ...observed,
+      stateSurvivalFailed: `Narrowing viewport to ${narrowWidth}px eliminated all visible interactive controls.`,
+    };
+  } else if (
+    beforeResize.stateItems.length > 0 &&
+    JSON.stringify(beforeResize.stateItems) !==
+      JSON.stringify(afterResize.stateItems)
+  ) {
+    observed = {
+      ...observed,
+      stateSurvivalFailed: `Control state drifted across resize (${beforeResize.stateItems.join(", ")} -> ${afterResize.stateItems.join(", ") || "none"}).`,
+    };
+  } else {
+    observed = { ...observed, stateSurvivalVerified: true };
+  }
+
+  // Probe 2: Overlay open -> explore-without-commit -> Escape CloseRequest -> focus return
+  let overlayProbed = false;
+  let overlayNote = "No visible overlay trigger found to probe.";
+
+  const overlayPrep = await page.evaluate((sel: string) => {
+    const api = (
+      window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+    ).__axmLoadedAuditor;
+    const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+    const preOpenOverlays = api
+      .recoverAuditSurface(root)
+      .overlays.filter((o) => o.open);
+    if (preOpenOverlays.length > 0) {
+      return {
+        alreadyOpen: true,
+        id: null as string | null,
+        name: "pre-open overlay",
+      };
+    }
+
+    const triggerSelector = [
+      "button[popovertarget]:not([disabled])",
+      "button[commandfor]:not([disabled])",
+      "button[aria-haspopup='dialog']:not([disabled])",
+      "button[aria-haspopup='menu']:not([disabled])",
+      "button[aria-haspopup='listbox']:not([disabled])",
+      "button[aria-haspopup='true']:not([disabled])",
+      "button[aria-controls][aria-expanded='false']:not([disabled])",
+    ].join(",");
+    const candidates = [
+      ...root.querySelectorAll<HTMLButtonElement>(triggerSelector),
+    ].filter((el) => {
+      if (!api.isElementVisible(el) || el.disabled) return false;
+      if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
+        return false;
+      }
+      if (
+        el.closest("form") &&
+        el.getAttribute("type")?.toLowerCase() !== "button"
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const first = candidates[0];
+    if (!first) return null;
+    return {
+      alreadyOpen: false,
+      id: first.id || null,
+      name: api.getAccessibleName(first),
+    };
+  }, rootSelector);
+
+  if (overlayPrep) {
+    try {
+      if (!overlayPrep.alreadyOpen) {
+        const triggerLocator = overlayPrep.id
+          ? page.locator(`#${overlayPrep.id}`).first()
+          : page
+              .locator(
+                `${rootSelector} button[popovertarget]:not([disabled]), ${rootSelector} button[commandfor]:not([disabled]), ${rootSelector} button[aria-haspopup='dialog']:not([disabled]), ${rootSelector} button[aria-haspopup='menu']:not([disabled]), ${rootSelector} button[aria-haspopup='listbox']:not([disabled]), ${rootSelector} button[aria-haspopup='true']:not([disabled]), ${rootSelector} button[aria-controls][aria-expanded='false']:not([disabled])`,
+              )
+              .first();
+        await triggerLocator.focus({ timeout: 2000 });
+        // Use keyboard Enter activation so macOS WebKit keeps focus on the button
+        // when opening native popovers/dialogs (matching real keyboard operation).
+        await page.keyboard.press("Enter");
+        await waitFrames(page);
+        await page.waitForTimeout(80);
+        const openedByEnter = await page.evaluate((sel: string) => {
+          const api = (
+            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+          ).__axmLoadedAuditor;
+          const root =
+            (sel ? document.querySelector(sel) : null) ?? document.body;
+          return (
+            api.recoverAuditSurface(root).overlays.filter((o) => o.open)
+              .length > 0
+          );
+        }, rootSelector);
+        if (!openedByEnter) {
+          await triggerLocator.click({ timeout: 2000 });
+          await waitFrames(page);
+          await page.waitForTimeout(80);
+        }
+      }
+
+      const openInfo = await page.evaluate((sel: string) => {
+        const api = (
+          window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+        ).__axmLoadedAuditor;
+        const root =
+          (sel ? document.querySelector(sel) : null) ?? document.body;
+        const openOverlays = api
+          .recoverAuditSurface(root)
+          .overlays.filter((o) => o.open);
+        const target = openOverlays[openOverlays.length - 1];
+        if (!target) {
+          return { open: false, isMenuOrListbox: false };
+        }
+        const isMenuOrListbox = Boolean(
+          target.el.matches("[role='menu'], [role='listbox']") ||
+          target.el.querySelector("[role='menu'], [role='listbox']"),
+        );
+        return { open: true, isMenuOrListbox };
+      }, rootSelector);
+
+      if (openInfo.open) {
+        overlayProbed = true;
+        // Explore via Tab (plus ArrowDown inside menus/listboxes), exempting native radio arrows (WCAG 3.2.2)
+        const beforeExplore = await captureState();
+        await page.keyboard.press("Tab");
+        if (openInfo.isMenuOrListbox) {
+          await page.keyboard.press("ArrowDown");
+        }
+        await waitFrames(page);
+        const afterExplore = await captureState();
+        const activeIsNativeRadio = await page.evaluate(
+          () =>
+            document.activeElement?.tagName.toLowerCase() === "input" &&
+            (document.activeElement as HTMLInputElement).type === "radio",
+        );
+
+        if (
+          !activeIsNativeRadio &&
+          JSON.stringify(beforeExplore.stateItems) !==
+            JSON.stringify(afterExplore.stateItems)
+        ) {
+          observed = { ...observed, committedOnExplore: true };
+        } else {
+          observed = { ...observed, exploreWithoutCommitVerified: true };
+        }
+
+        // Ensure focus is inside the open overlay before testing Escape CloseRequest +
+        // focus restoration (a single-item non-modal popover may Tab out to the page).
+        await page.evaluate((sel: string) => {
+          const api = (
+            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+          ).__axmLoadedAuditor;
+          const root =
+            (sel ? document.querySelector(sel) : null) ?? document.body;
+          const openOverlays = api
+            .recoverAuditSurface(root)
+            .overlays.filter((o) => o.open);
+          const target = openOverlays[openOverlays.length - 1];
+          if (!target) return;
+          const active = document.activeElement;
+          if (!active || !target.el.contains(active)) {
+            const insideFocusable = target.el.querySelector<HTMLElement>(
+              "button:not([disabled]), a[href], input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+            );
+            insideFocusable?.focus({ preventScroll: true });
+          }
+        }, rootSelector);
+
+        // Issue Escape CloseRequest and wait briefly for close animations
+        await page.keyboard.press("Escape");
+        await waitFrames(page);
+
+        const afterClose = await page.evaluate(async (sel: string) => {
+          const api = (
+            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+          ).__axmLoadedAuditor;
+          const root =
+            (sel ? document.querySelector(sel) : null) ?? document.body;
+          const deadline = performance.now() + 180;
+          let stillOpen = api
+            .recoverAuditSurface(root)
+            .overlays.filter((o) => o.open).length;
+          while (stillOpen > 0 && performance.now() < deadline) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 20));
+            stillOpen = api
+              .recoverAuditSurface(root)
+              .overlays.filter((o) => o.open).length;
+          }
+          const active = document.activeElement;
+          const droppedToBody =
+            !active ||
+            active === document.body ||
+            active === document.documentElement ||
+            !active.isConnected;
+          return {
+            stillOpen,
+            droppedToBody,
+            activeTag: active?.tagName.toLowerCase() ?? "none",
+            activeId: active?.id ?? "",
+          };
+        }, rootSelector);
+
+        if (afterClose.stillOpen > 0) {
+          observed = { ...observed, closeRequestFailed: true };
+          overlayNote = `Trigger "${overlayPrep.name || overlayPrep.id || "button"}" opened overlay, but Escape left ${afterClose.stillOpen} overlay(s) open.`;
+        } else {
+          observed = { ...observed, closeRequestVerified: true };
+          if (afterClose.droppedToBody) {
+            observed = { ...observed, focusDroppedToBody: true };
+            overlayNote = `Overlay closed on Escape, but focus dropped to <${afterClose.activeTag}>.`;
+          } else {
+            observed = { ...observed, focusReturnVerified: true };
+            overlayNote = `Verified open -> Tab explore -> Escape close -> focus return (<${afterClose.activeTag}${afterClose.activeId ? `#${afterClose.activeId}` : ""}>).`;
+          }
+        }
+      } else {
+        overlayNote = `Clicked trigger "${overlayPrep.name || overlayPrep.id || "button"}", but no detectable overlay opened.`;
+      }
+    } catch (err) {
+      overlayNote = `Overlay probe skipped (${err instanceof Error ? err.message : String(err)}).`;
+    }
+  }
+
+  // Probe 3 (opt-in): Check safe non-form buttons for binary label-swapping invokes without aria-pressed
+  let labelSwapButtonsChecked = 0;
+  if (runClickProbes) {
+    const candidateButtons = await page.evaluate((sel: string) => {
+      const api = (
+        window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+      ).__axmLoadedAuditor;
+      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+      const unsafeVerbRe =
+        /\b(save|send|buy|publish|submit|delete|remove|reset|clear|apply|confirm|pay|checkout|order|close|dismiss|cancel|open|more)\b/i;
+      const items: Array<{ id: string; name: string }> = [];
+      for (const btn of root.querySelectorAll<HTMLButtonElement>(
+        "button[id]",
+      )) {
+        if (!api.isElementVisible(btn) || btn.disabled) continue;
+        if (btn.closest("form")) continue;
+        const haspopup = btn.getAttribute("aria-haspopup")?.toLowerCase();
+        if (
+          btn.hasAttribute("popovertarget") ||
+          btn.hasAttribute("commandfor") ||
+          btn.hasAttribute("aria-pressed") ||
+          btn.hasAttribute("aria-selected") ||
+          (haspopup && haspopup !== "false") ||
+          btn.type === "submit" ||
+          btn.type === "reset"
+        ) {
+          continue;
+        }
+        const role = btn.getAttribute("role");
+        if (role === "tab" || role === "slider") continue;
+        const name = api.getAccessibleName(btn);
+        if (!name || unsafeVerbRe.test(name)) {
+          continue;
+        }
+        items.push({ id: btn.id, name });
+      }
+      return items.slice(0, 6);
+    }, rootSelector);
+
+    const swapped: string[] = [];
+    for (const item of candidateButtons) {
+      try {
+        await page.locator(`#${item.id}`).first().click({ timeout: 1500 });
+        await waitFrames(page);
+        labelSwapButtonsChecked++;
+        const after = await page.evaluate((id: string) => {
+          const api = (
+            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+          ).__axmLoadedAuditor;
+          const btn = document.getElementById(id);
+          if (!btn) return null;
+          return {
+            name: api.getAccessibleName(btn),
+            hasPressed: btn.hasAttribute("aria-pressed"),
+          };
+        }, item.id);
+        if (
+          after &&
+          !after.hasPressed &&
+          after.name &&
+          after.name !== item.name
+        ) {
+          // Click a second time to verify binary flip-back and restore page state
+          await page.locator(`#${item.id}`).first().click({ timeout: 1500 });
+          await waitFrames(page);
+          const restored = await page.evaluate((id: string) => {
+            const api = (
+              window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
+            ).__axmLoadedAuditor;
+            const btn = document.getElementById(id);
+            return btn ? api.getAccessibleName(btn) : "";
+          }, item.id);
+          if (restored === item.name) {
+            swapped.push(`"${item.name}" <-> "${after.name}"`);
+          }
+        }
+      } catch {
+        // Skip non-clickable buttons
+      }
+    }
+    if (swapped.length > 0) {
+      observed = { ...observed, labelSwapInvokes: swapped };
+    }
+  }
+
+  const finalRun = await runSerializedSnapshot(page, rootSelector, observed);
+  return {
+    url: finalRun.url,
+    title: finalRun.title,
+    rootSelector,
+    layer: "1b-probed",
+    ...finalRun.snapshot,
+    probes: {
+      enabled: true,
+      resizeChecked: true,
+      overlayProbed,
+      overlayNote,
+      labelSwapButtonsChecked,
+      observed,
+    },
+  };
+}

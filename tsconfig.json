@@ -18,6 +18,7 @@
     "packages/interaction/*.ts",
     "bin/**/*.ts",
     "layer2/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
     "playwright.config.ts"
   ]
