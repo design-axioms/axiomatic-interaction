@@ -43,7 +43,7 @@ jobs:
       - run: pnpm build && pnpm layer2:build
       - run: pnpm exec playwright install chromium
       - name: Setup Guidepup NVDA
-        uses: guidepup/setup-action@v0.21.0
+        uses: guidepup/setup-action@0.21.0
       - name: Install @guidepup/guidepup for runner
         run: npm install --no-save @guidepup/guidepup
       - name: Run NVDA Layer 2 Smoke
@@ -73,7 +73,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build && pnpm layer2:build
       - name: Setup Guidepup VoiceOver
-        uses: guidepup/setup-action@v0.21.0
+        uses: guidepup/setup-action@0.21.0
       - name: Install @guidepup/guidepup for runner
         run: npm install --no-save @guidepup/guidepup
       - name: Run VoiceOver + Safari Layer 2 Smoke

@@ -3,11 +3,13 @@
  * Layer 2 Automated Android System Back (`KEYCODE_BACK`) Verification Runner.
  *
  * Designed for GitHub Actions `ubuntu-latest` + `reactivecircus/android-emulator-runner@v2`
- * (API 34, x86_64). Serves `layer2/dist/` locally, maps port 4339 into the
- * emulator via `adb reverse`, connects to Chrome on Android over CDP, opens
- * each overlay in `T-CLOSE-REQ`, sends real Android `adb shell input keyevent 4`
- * (`KEYCODE_BACK`), and records whether native surfaces dismiss cleanly while
- * the negative-control Broken `<div>` Modal does not.
+ * (API 34, x86_64). Serves `layer2/dist/` locally, maps the port into the
+ * emulator via `adb reverse`, launches Chrome on Android via Playwright's
+ * `_android` driver (which handles FRE flags & DevTools socket binding),
+ * opens each overlay in `T-CLOSE-REQ`, sends real Android
+ * `adb shell input keyevent 4` (`KEYCODE_BACK`), and records whether native
+ * surfaces dismiss cleanly while the negative-control Broken `<div>` Modal
+ * does not.
  */
 
 import { execFileSync } from "node:child_process";
@@ -15,7 +17,7 @@ import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
+import { _android as android } from "@playwright/test";
 import { createLayer2Server } from "../../layer2/serve.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,20 +31,6 @@ function adb(args: readonly string[]): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitForCdp(endpoint: string, timeoutMs = 30_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${endpoint}/json/version`);
-      if (res.ok) return;
-    } catch {
-      // Retry until Chrome exposes DevTools socket
-    }
-    await sleep(500);
-  }
-  throw new Error(`Timed out waiting for Android Chrome CDP at ${endpoint}`);
 }
 
 interface BackCaseResult {
@@ -69,39 +57,17 @@ async function main(): Promise<void> {
 
   try {
     adb(["reverse", `tcp:${port}`, `tcp:${port}`]);
-    adb(["forward", "tcp:9222", "localabstract:chrome_devtools_remote"]);
 
-    // Dismiss Chrome first-run promo if present and launch rig URL
-    try {
-      adb([
-        "shell",
-        "am",
-        "start",
-        "-n",
-        "com.android.chrome/com.google.android.apps.chrome.Main",
-        "-a",
-        "android.intent.action.VIEW",
-        "-d",
-        rigUrl,
-      ]);
-    } catch {
-      adb([
-        "shell",
-        "am",
-        "start",
-        "-a",
-        "android.intent.action.VIEW",
-        "-d",
-        rigUrl,
-      ]);
+    const devices = await android.devices();
+    const device = devices[0];
+    if (!device) {
+      throw new Error("No Android emulator/device found via adb.");
     }
 
-    await waitForCdp("http://127.0.0.1:9222");
-    const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
+    const context = await device.launchBrowser();
 
     try {
-      const context = browser.contexts()[0] ?? (await browser.newContext());
-      const page = context.pages()[0] ?? (await context.newPage());
+      const page = await context.newPage();
       await page.goto(rigUrl, { waitUntil: "networkidle" });
       await sleep(500);
 
@@ -109,7 +75,7 @@ async function main(): Promise<void> {
       await page.locator("#open-native-dialog").click();
       await sleep(400);
       const dialogOpened = await page.locator("#l2-native-dialog").isVisible();
-      adb(["shell", "input", "keyevent", "4"]);
+      await device.shell("input keyevent 4");
       await sleep(600);
       const dialogClosed = await page.locator("#l2-native-dialog").isHidden();
       results.push({
@@ -122,7 +88,7 @@ async function main(): Promise<void> {
       await page.locator("#open-native-popover").click();
       await sleep(400);
       const popOpened = await page.locator("#l2-native-popover").isVisible();
-      adb(["shell", "input", "keyevent", "4"]);
+      await device.shell("input keyevent 4");
       await sleep(600);
       const popClosed = await page.locator("#l2-native-popover").isHidden();
       results.push({
@@ -135,7 +101,7 @@ async function main(): Promise<void> {
       await page.locator("#open-watcher-sheet").click();
       await sleep(400);
       const sheetOpened = await page.locator("#l2-watcher-sheet").isVisible();
-      adb(["shell", "input", "keyevent", "4"]);
+      await device.shell("input keyevent 4");
       await sleep(600);
       const sheetClosed = await page.locator("#l2-watcher-sheet").isHidden();
       results.push({
@@ -149,7 +115,7 @@ async function main(): Promise<void> {
       await sleep(400);
       const brokenOpened = await page.locator("#l2-broken-modal").isVisible();
       const urlBeforeBack = page.url();
-      adb(["shell", "input", "keyevent", "4"]);
+      await device.shell("input keyevent 4");
       await sleep(700);
       const stillVisibleOnSamePage =
         page.url() === urlBeforeBack &&
@@ -161,7 +127,8 @@ async function main(): Promise<void> {
         detail: `opened=${brokenOpened}, ignoredBack=${stillVisibleOnSamePage}, navigatedAway=${navigatedAway}`,
       });
     } finally {
-      await browser.close();
+      await context.close();
+      await device.close();
     }
   } finally {
     try {
