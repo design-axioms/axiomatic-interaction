@@ -34,7 +34,7 @@ Run these four checks in order of evidence value (~10 minutes per device, single
 
 ## 1. Launching the Qualification Rig & Host Write-Back
 
-From `/Users/wycats/Code/Axiomatic/interaction/`:
+From the repository root:
 
 ```bash
 pnpm layer2:serve
@@ -133,6 +133,6 @@ Alternatively, `layer2/dist/` is a self-contained static directory deployable to
 
 - **Status:** **`[Unverified / Gap — hardware pending]`**.
 - **Planned Checks Once Hardware Is Available:**
-  - `T-HERO-SMOKE` and `T-SPATIAL-NAV` eye-gaze dwell + pinch accuracy on adjacent `Open ↗` siblings (`I9` coarse `60pt` / `16pt` comfort).
+  - `T-HERO-SMOKE` and `T-SPATIAL-NAV` eye-gaze dwell + pinch accuracy on adjacent `Open ↗` siblings (`target-size-minimum` coarse `60pt` / `16pt` comfort).
   - visionOS Safari `CloseRequest` on `<dialog>`, `[popover="auto"]`, and `CloseWatcher` in `T-CLOSE-REQ`.
   - Look-to-focus + pinch on `T-HASH-FOCUS` destinations.
