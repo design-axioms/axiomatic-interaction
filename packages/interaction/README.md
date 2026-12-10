@@ -7,7 +7,7 @@ Dev-time Playwright and browser auditor for web-native interaction semantics, pa
 ## Install
 
 ```bash
-pnpm add -D @design-axioms/interaction
+pnpm add -D @design-axioms/interaction@alpha
 ```
 
 ## Playwright CI Audit (`@design-axioms/interaction`)
