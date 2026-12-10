@@ -17,6 +17,8 @@
   "include": [
     "packages/interaction/*.ts",
     "bin/**/*.ts",
+    "documentation/components/source/**/*.ts",
+    "documentation/generators/**/*.ts",
     "layer2/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",

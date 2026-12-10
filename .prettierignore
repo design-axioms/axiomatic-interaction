@@ -1,5 +1,8 @@
 node_modules/
+.docs-site/
 .local/
 packages/interaction/dist/
 layer2/dist/
+documentation/components/interaction-proofs.js
+documentation/components/source/color-tokens.generated.css
 pnpm-lock.yaml

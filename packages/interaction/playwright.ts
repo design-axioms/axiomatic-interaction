@@ -308,18 +308,17 @@ export async function audit(
         };
       }
 
-      const triggerSelector = [
+      const explicitOverlaySelector = [
         "button[popovertarget]:not([disabled])",
         "button[commandfor]:not([disabled])",
         "button[aria-haspopup='dialog']:not([disabled])",
         "button[aria-haspopup='menu']:not([disabled])",
         "button[aria-haspopup='listbox']:not([disabled])",
         "button[aria-haspopup='true']:not([disabled])",
-        "button[aria-controls][aria-expanded='false']:not([disabled])",
       ].join(",");
-      const candidates = [
-        ...root.querySelectorAll<HTMLButtonElement>(triggerSelector),
-      ].filter((el) => {
+      const fallbackDisclosureSelector =
+        "button[aria-controls][aria-expanded='false']:not([disabled])";
+      const isCandidateTrigger = (el: HTMLButtonElement): boolean => {
         if (!api.isElementVisible(el) || el.disabled) return false;
         if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
           return false;
@@ -331,7 +330,20 @@ export async function audit(
           return false;
         }
         return true;
-      });
+      };
+      // Prioritize explicit overlay triggers (popovertarget / commandfor / aria-haspopup)
+      // ahead of generic disclosure toggles (aria-controls + aria-expanded="false").
+      const explicitCandidates = [
+        ...root.querySelectorAll<HTMLButtonElement>(explicitOverlaySelector),
+      ].filter(isCandidateTrigger);
+      const candidates =
+        explicitCandidates.length > 0
+          ? explicitCandidates
+          : [
+              ...root.querySelectorAll<HTMLButtonElement>(
+                fallbackDisclosureSelector,
+              ),
+            ].filter(isCandidateTrigger);
       const first = candidates[0];
       if (!first) return null;
       win.__axmProbeRefs.trigger = first;

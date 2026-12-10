@@ -1,0 +1,10 @@
+{
+  "tsconfig": "../packages/interaction/tsconfig.json",
+  "entryPoints": [
+    "../packages/interaction/index.ts",
+    "../packages/interaction/playwright.ts",
+    "../packages/interaction/auditor.ts"
+  ],
+  "readme": "index.md",
+  "projectDocuments": []
+}

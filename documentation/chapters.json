@@ -1,0 +1,51 @@
+{
+  "pages": [
+    {
+      "id": "index",
+      "title": "Quick Start & Epistemic Model",
+      "step": "01"
+    },
+    {
+      "id": "patterns",
+      "title": "Interactive Patterns Cookbook",
+      "step": "02",
+      "generator": "generators/patterns.ts"
+    },
+    {
+      "id": "auditor",
+      "title": "Playwright Auditor & 10 Rules",
+      "step": "03"
+    },
+    {
+      "id": "layer2-protocol",
+      "title": "Layer 2 Physical-Device Protocol",
+      "step": "04",
+      "generator": "generators/layer2-protocol.ts"
+    },
+    {
+      "id": "verification",
+      "title": "Verification Ledger",
+      "step": "01",
+      "generator": "generators/verification.ts"
+    },
+    {
+      "id": "modality-study",
+      "title": "6-Projection Modality Study",
+      "step": "02",
+      "generator": "generators/modality-study.ts"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "adopt",
+      "title": "Adopt",
+      "pages": ["index", "patterns", "auditor", "layer2-protocol"]
+    },
+    {
+      "id": "reference-and-explanation",
+      "title": "Reference & Explanation",
+      "pages": ["verification", "modality-study"]
+    }
+  ],
+  "returnLabel": "Axiomatic Interaction overview"
+}

@@ -172,6 +172,26 @@ textarea:focus-visible,
   padding: 20px 20px 12px;
 }
 
+.rig-back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rig-back-link:hover {
+  border-color: var(--focus-ring);
+  text-decoration: underline;
+}
+
 .rig-header-top {
   display: flex;
   flex-wrap: wrap;
@@ -1017,6 +1037,18 @@ textarea {
   margin: 0;
 }
 
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Windows High Contrast / Forced Colors Mode */
 @media (forced-colors: active) {
   .station-card,
@@ -1030,9 +1062,26 @@ textarea {
   .hash-target,
   .btn,
   .tab-btn,
-  .nav-chip {
+  .nav-chip,
+  .rig-back-link {
     border: 2px solid ButtonBorder;
     box-shadow: none;
+  }
+
+  .verdict-Pass {
+    border: 2px solid Highlight;
+  }
+
+  .verdict-Fail {
+    border: 2px dashed CanvasText;
+  }
+
+  .verdict-Blocked {
+    border: 2px dotted CanvasText;
+  }
+
+  .verdict-NA {
+    border: 1px solid GrayText;
   }
 
   .tab-btn[aria-selected="true"],

@@ -1,4 +1,5 @@
 node_modules/
+.docs-site/
 .local/
 .DS_Store
 /packages/interaction/dist/
