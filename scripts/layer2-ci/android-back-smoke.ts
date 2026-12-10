@@ -218,18 +218,31 @@ async function main(): Promise<void> {
       await sleep(500);
       const brokenOpened = await page.locator("#l2-broken-modal").isVisible();
       await device.shell("input keyevent 4");
-      await sleep(800);
-      const urlAfterBack = page.url();
-      const navigatedAway = urlAfterBack !== rigUrl;
-      const brokenState = navigatedAway
-        ? { hidden: null, readout: "navigated-away" }
-        : await page.evaluate(() => ({
+      await sleep(1200);
+      let urlAfterBack = page.url();
+      let navigatedAway = urlAfterBack !== rigUrl;
+      let brokenState: { hidden: boolean | string | null; readout: string };
+      if (navigatedAway) {
+        brokenState = { hidden: null, readout: "navigated-away" };
+      } else {
+        try {
+          brokenState = await page.evaluate(() => ({
             hidden: document.getElementById("l2-broken-modal")?.hidden ?? null,
             readout:
               document
                 .getElementById("close-req-readout")
                 ?.textContent?.trim() ?? "",
           }));
+        } catch (err) {
+          // If Chrome navigated away mid-evaluate(), wait briefly for the URL to settle
+          // and confirm whether KEYCODE_BACK actually left the rig page.
+          await sleep(800);
+          urlAfterBack = page.url();
+          navigatedAway = urlAfterBack !== rigUrl;
+          if (!navigatedAway) throw err;
+          brokenState = { hidden: null, readout: "navigated-away" };
+        }
+      }
       const stillVisibleOnSamePage =
         !navigatedAway && brokenState.hidden === false;
       results.push({
