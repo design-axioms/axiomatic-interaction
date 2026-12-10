@@ -271,296 +271,389 @@ export async function audit(
   // Probe 2: Overlay open -> explore-without-commit -> Escape CloseRequest -> focus return
   let overlayProbed = false;
   let overlayNote = "No visible overlay trigger found to probe.";
+  let labelSwapButtonsChecked = 0;
 
-  const overlayPrep = await page.evaluate((sel: string) => {
-    const api = (
-      window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-    ).__axmLoadedAuditor;
-    const root = (sel ? document.querySelector(sel) : null) ?? document.body;
-    const preOpenOverlays = api
-      .recoverAuditSurface(root)
-      .overlays.filter((o) => o.open);
-    if (preOpenOverlays.length > 0) {
-      return {
-        alreadyOpen: true,
-        id: null as string | null,
-        name: "pre-open overlay",
+  try {
+    const overlayPrep = await page.evaluate((sel: string) => {
+      const win = window as unknown as {
+        __axmLoadedAuditor: BrowserAuditorGlobal;
+        __axmProbeRefs?: {
+          trigger: HTMLButtonElement | null;
+          preOpenOverlays: HTMLElement[];
+          targetOverlay: HTMLElement | null;
+          clickButtons: HTMLButtonElement[];
+        };
       };
-    }
+      const api = win.__axmLoadedAuditor;
+      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+      const preOpenOverlays = api
+        .recoverAuditSurface(root)
+        .overlays.filter((o) => o.open)
+        .map((o) => o.el);
 
-    const triggerSelector = [
-      "button[popovertarget]:not([disabled])",
-      "button[commandfor]:not([disabled])",
-      "button[aria-haspopup='dialog']:not([disabled])",
-      "button[aria-haspopup='menu']:not([disabled])",
-      "button[aria-haspopup='listbox']:not([disabled])",
-      "button[aria-haspopup='true']:not([disabled])",
-      "button[aria-controls][aria-expanded='false']:not([disabled])",
-    ].join(",");
-    const candidates = [
-      ...root.querySelectorAll<HTMLButtonElement>(triggerSelector),
-    ].filter((el) => {
-      if (!api.isElementVisible(el) || el.disabled) return false;
-      if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
-        return false;
-      }
-      if (
-        el.closest("form") &&
-        el.getAttribute("type")?.toLowerCase() !== "button"
-      ) {
-        return false;
-      }
-      return true;
-    });
-    const first = candidates[0];
-    if (!first) return null;
-    return {
-      alreadyOpen: false,
-      id: first.id || null,
-      name: api.getAccessibleName(first),
-    };
-  }, rootSelector);
+      win.__axmProbeRefs = {
+        trigger: null,
+        preOpenOverlays,
+        targetOverlay: null,
+        clickButtons: [],
+      };
 
-  if (overlayPrep) {
-    try {
-      if (!overlayPrep.alreadyOpen) {
-        const triggerLocator = overlayPrep.id
-          ? page.locator(`#${overlayPrep.id}`).first()
-          : page
-              .locator(
-                `${rootSelector} button[popovertarget]:not([disabled]), ${rootSelector} button[commandfor]:not([disabled]), ${rootSelector} button[aria-haspopup='dialog']:not([disabled]), ${rootSelector} button[aria-haspopup='menu']:not([disabled]), ${rootSelector} button[aria-haspopup='listbox']:not([disabled]), ${rootSelector} button[aria-haspopup='true']:not([disabled]), ${rootSelector} button[aria-controls][aria-expanded='false']:not([disabled])`,
-              )
-              .first();
-        await triggerLocator.focus({ timeout: 2000 });
-        // Use keyboard Enter activation so macOS WebKit keeps focus on the button
-        // when opening native popovers/dialogs (matching real keyboard operation).
-        await page.keyboard.press("Enter");
-        await waitFrames(page);
-        await page.waitForTimeout(80);
-        const openedByEnter = await page.evaluate((sel: string) => {
-          const api = (
-            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-          ).__axmLoadedAuditor;
-          const root =
-            (sel ? document.querySelector(sel) : null) ?? document.body;
-          return (
-            api.recoverAuditSurface(root).overlays.filter((o) => o.open)
-              .length > 0
-          );
-        }, rootSelector);
-        if (!openedByEnter) {
-          await triggerLocator.click({ timeout: 2000 });
+      if (preOpenOverlays.length > 0) {
+        win.__axmProbeRefs.targetOverlay =
+          preOpenOverlays[preOpenOverlays.length - 1] ?? null;
+        return {
+          alreadyOpen: true,
+          id: null as string | null,
+          name: "pre-open overlay",
+        };
+      }
+
+      const triggerSelector = [
+        "button[popovertarget]:not([disabled])",
+        "button[commandfor]:not([disabled])",
+        "button[aria-haspopup='dialog']:not([disabled])",
+        "button[aria-haspopup='menu']:not([disabled])",
+        "button[aria-haspopup='listbox']:not([disabled])",
+        "button[aria-haspopup='true']:not([disabled])",
+        "button[aria-controls][aria-expanded='false']:not([disabled])",
+      ].join(",");
+      const candidates = [
+        ...root.querySelectorAll<HTMLButtonElement>(triggerSelector),
+      ].filter((el) => {
+        if (!api.isElementVisible(el) || el.disabled) return false;
+        if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
+          return false;
+        }
+        if (
+          el.closest("form") &&
+          el.getAttribute("type")?.toLowerCase() !== "button"
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const first = candidates[0];
+      if (!first) return null;
+      win.__axmProbeRefs.trigger = first;
+      return {
+        alreadyOpen: false,
+        id: first.id || null,
+        name: api.getAccessibleName(first),
+      };
+    }, rootSelector);
+
+    if (overlayPrep) {
+      try {
+        if (!overlayPrep.alreadyOpen) {
+          // Focus the exact filtered trigger stored in __axmProbeRefs (never re-querying
+          // an unfiltered selector that could pick up an excluded form submit button).
+          await page.evaluate(() => {
+            const win = window as unknown as {
+              __axmProbeRefs?: { trigger: HTMLButtonElement | null };
+            };
+            win.__axmProbeRefs?.trigger?.focus();
+          });
+          // Use keyboard Enter activation so macOS WebKit keeps focus on the button
+          // when opening native popovers/dialogs (matching real keyboard operation).
+          await page.keyboard.press("Enter");
           await waitFrames(page);
           await page.waitForTimeout(80);
-        }
-      }
-
-      const openInfo = await page.evaluate((sel: string) => {
-        const api = (
-          window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-        ).__axmLoadedAuditor;
-        const root =
-          (sel ? document.querySelector(sel) : null) ?? document.body;
-        const openOverlays = api
-          .recoverAuditSurface(root)
-          .overlays.filter((o) => o.open);
-        const target = openOverlays[openOverlays.length - 1];
-        if (!target) {
-          return { open: false, isMenuOrListbox: false };
-        }
-        const isMenuOrListbox = Boolean(
-          target.el.matches("[role='menu'], [role='listbox']") ||
-          target.el.querySelector("[role='menu'], [role='listbox']"),
-        );
-        return { open: true, isMenuOrListbox };
-      }, rootSelector);
-
-      if (openInfo.open) {
-        overlayProbed = true;
-        // Explore via Tab (plus ArrowDown inside menus/listboxes), exempting native radio arrows (WCAG 3.2.2)
-        const beforeExplore = await captureState();
-        await page.keyboard.press("Tab");
-        if (openInfo.isMenuOrListbox) {
-          await page.keyboard.press("ArrowDown");
-        }
-        await waitFrames(page);
-        const afterExplore = await captureState();
-        const activeIsNativeRadio = await page.evaluate(
-          () =>
-            document.activeElement?.tagName.toLowerCase() === "input" &&
-            (document.activeElement as HTMLInputElement).type === "radio",
-        );
-
-        if (
-          !activeIsNativeRadio &&
-          JSON.stringify(beforeExplore.stateItems) !==
-            JSON.stringify(afterExplore.stateItems)
-        ) {
-          observed = { ...observed, committedOnExplore: true };
-        } else {
-          observed = { ...observed, exploreWithoutCommitVerified: true };
+          const openedByEnter = await page.evaluate((sel: string) => {
+            const win = window as unknown as {
+              __axmLoadedAuditor: BrowserAuditorGlobal;
+              __axmProbeRefs?: { preOpenOverlays: HTMLElement[] };
+            };
+            const api = win.__axmLoadedAuditor;
+            const root =
+              (sel ? document.querySelector(sel) : null) ?? document.body;
+            const preSet = new Set(win.__axmProbeRefs?.preOpenOverlays ?? []);
+            return api
+              .recoverAuditSurface(root)
+              .overlays.some((o) => o.open && !preSet.has(o.el));
+          }, rootSelector);
+          if (!openedByEnter) {
+            await page.evaluate(() => {
+              const win = window as unknown as {
+                __axmProbeRefs?: { trigger: HTMLButtonElement | null };
+              };
+              const btn = win.__axmProbeRefs?.trigger;
+              if (btn) {
+                btn.focus();
+                btn.click();
+              }
+            });
+            await waitFrames(page);
+            await page.waitForTimeout(80);
+          }
         }
 
-        // Ensure focus is inside the open overlay before testing Escape CloseRequest +
-        // focus restoration (a single-item non-modal popover may Tab out to the page).
-        await page.evaluate((sel: string) => {
-          const api = (
-            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-          ).__axmLoadedAuditor;
+        const openInfo = await page.evaluate((sel: string) => {
+          const win = window as unknown as {
+            __axmLoadedAuditor: BrowserAuditorGlobal;
+            __axmProbeRefs?: {
+              preOpenOverlays: HTMLElement[];
+              targetOverlay: HTMLElement | null;
+            };
+          };
+          const api = win.__axmLoadedAuditor;
           const root =
             (sel ? document.querySelector(sel) : null) ?? document.body;
           const openOverlays = api
             .recoverAuditSurface(root)
             .overlays.filter((o) => o.open);
-          const target = openOverlays[openOverlays.length - 1];
-          if (!target) return;
-          const active = document.activeElement;
-          if (!active || !target.el.contains(active)) {
-            const insideFocusable = target.el.querySelector<HTMLElement>(
-              "button:not([disabled]), a[href], input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
-            );
-            insideFocusable?.focus({ preventScroll: true });
+          const preSet = new Set(win.__axmProbeRefs?.preOpenOverlays ?? []);
+          const target =
+            (win.__axmProbeRefs?.targetOverlay
+              ? openOverlays.find(
+                  (o) => o.el === win.__axmProbeRefs?.targetOverlay,
+                )
+              : undefined) ??
+            openOverlays.find((o) => !preSet.has(o.el)) ??
+            openOverlays[openOverlays.length - 1];
+          if (!target) {
+            return { open: false, isMenuOrListbox: false };
           }
+          if (win.__axmProbeRefs) {
+            win.__axmProbeRefs.targetOverlay = target.el;
+          }
+          const isMenuOrListbox = Boolean(
+            target.el.matches("[role='menu'], [role='listbox']") ||
+            target.el.querySelector("[role='menu'], [role='listbox']"),
+          );
+          return { open: true, isMenuOrListbox };
         }, rootSelector);
 
-        // Issue Escape CloseRequest and wait briefly for close animations
-        await page.keyboard.press("Escape");
-        await waitFrames(page);
-
-        const afterClose = await page.evaluate(async (sel: string) => {
-          const api = (
-            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-          ).__axmLoadedAuditor;
-          const root =
-            (sel ? document.querySelector(sel) : null) ?? document.body;
-          const deadline = performance.now() + 180;
-          let stillOpen = api
-            .recoverAuditSurface(root)
-            .overlays.filter((o) => o.open).length;
-          while (stillOpen > 0 && performance.now() < deadline) {
-            await new Promise<void>((resolve) => setTimeout(resolve, 20));
-            stillOpen = api
-              .recoverAuditSurface(root)
-              .overlays.filter((o) => o.open).length;
+        if (openInfo.open) {
+          overlayProbed = true;
+          // Explore via Tab (plus ArrowDown inside menus/listboxes), exempting native radio arrows (WCAG 3.2.2)
+          const beforeExplore = await captureState();
+          await page.keyboard.press("Tab");
+          if (openInfo.isMenuOrListbox) {
+            await page.keyboard.press("ArrowDown");
           }
-          const active = document.activeElement;
-          const droppedToBody =
-            !active ||
-            active === document.body ||
-            active === document.documentElement ||
-            !active.isConnected;
-          return {
-            stillOpen,
-            droppedToBody,
-            activeTag: active?.tagName.toLowerCase() ?? "none",
-            activeId: active?.id ?? "",
-          };
-        }, rootSelector);
-
-        if (afterClose.stillOpen > 0) {
-          observed = { ...observed, closeRequestFailed: true };
-          overlayNote = `Trigger "${overlayPrep.name || overlayPrep.id || "button"}" opened overlay, but Escape left ${afterClose.stillOpen} overlay(s) open.`;
-        } else {
-          observed = { ...observed, closeRequestVerified: true };
-          if (afterClose.droppedToBody) {
-            observed = { ...observed, focusDroppedToBody: true };
-            overlayNote = `Overlay closed on Escape, but focus dropped to <${afterClose.activeTag}>.`;
-          } else {
-            observed = { ...observed, focusReturnVerified: true };
-            overlayNote = `Verified open -> Tab explore -> Escape close -> focus return (<${afterClose.activeTag}${afterClose.activeId ? `#${afterClose.activeId}` : ""}>).`;
-          }
-        }
-      } else {
-        overlayNote = `Clicked trigger "${overlayPrep.name || overlayPrep.id || "button"}", but no detectable overlay opened.`;
-      }
-    } catch (err) {
-      overlayNote = `Overlay probe skipped (${err instanceof Error ? err.message : String(err)}).`;
-    }
-  }
-
-  // Probe 3 (opt-in): Check safe non-form buttons for binary label-swapping invokes without aria-pressed
-  let labelSwapButtonsChecked = 0;
-  if (runClickProbes) {
-    const candidateButtons = await page.evaluate((sel: string) => {
-      const api = (
-        window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-      ).__axmLoadedAuditor;
-      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
-      const unsafeVerbRe =
-        /\b(save|send|buy|publish|submit|delete|remove|reset|clear|apply|confirm|pay|checkout|order|close|dismiss|cancel|open|more)\b/i;
-      const items: Array<{ id: string; name: string }> = [];
-      for (const btn of root.querySelectorAll<HTMLButtonElement>(
-        "button[id]",
-      )) {
-        if (!api.isElementVisible(btn) || btn.disabled) continue;
-        if (btn.closest("form")) continue;
-        const haspopup = btn.getAttribute("aria-haspopup")?.toLowerCase();
-        if (
-          btn.hasAttribute("popovertarget") ||
-          btn.hasAttribute("commandfor") ||
-          btn.hasAttribute("aria-pressed") ||
-          btn.hasAttribute("aria-selected") ||
-          (haspopup && haspopup !== "false") ||
-          btn.type === "submit" ||
-          btn.type === "reset"
-        ) {
-          continue;
-        }
-        const role = btn.getAttribute("role");
-        if (role === "tab" || role === "slider") continue;
-        const name = api.getAccessibleName(btn);
-        if (!name || unsafeVerbRe.test(name)) {
-          continue;
-        }
-        items.push({ id: btn.id, name });
-      }
-      return items.slice(0, 6);
-    }, rootSelector);
-
-    const swapped: string[] = [];
-    for (const item of candidateButtons) {
-      try {
-        await page.locator(`#${item.id}`).first().click({ timeout: 1500 });
-        await waitFrames(page);
-        labelSwapButtonsChecked++;
-        const after = await page.evaluate((id: string) => {
-          const api = (
-            window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-          ).__axmLoadedAuditor;
-          const btn = document.getElementById(id);
-          if (!btn) return null;
-          return {
-            name: api.getAccessibleName(btn),
-            hasPressed: btn.hasAttribute("aria-pressed"),
-          };
-        }, item.id);
-        if (
-          after &&
-          !after.hasPressed &&
-          after.name &&
-          after.name !== item.name
-        ) {
-          // Click a second time to verify binary flip-back and restore page state
-          await page.locator(`#${item.id}`).first().click({ timeout: 1500 });
           await waitFrames(page);
-          const restored = await page.evaluate((id: string) => {
-            const api = (
-              window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
-            ).__axmLoadedAuditor;
-            const btn = document.getElementById(id);
-            return btn ? api.getAccessibleName(btn) : "";
-          }, item.id);
-          if (restored === item.name) {
-            swapped.push(`"${item.name}" <-> "${after.name}"`);
+          const afterExplore = await captureState();
+          const activeIsNativeRadio = await page.evaluate(
+            () =>
+              document.activeElement?.tagName.toLowerCase() === "input" &&
+              (document.activeElement as HTMLInputElement).type === "radio",
+          );
+
+          if (
+            !activeIsNativeRadio &&
+            JSON.stringify(beforeExplore.stateItems) !==
+              JSON.stringify(afterExplore.stateItems)
+          ) {
+            observed = { ...observed, committedOnExplore: true };
+          } else {
+            observed = { ...observed, exploreWithoutCommitVerified: true };
           }
+
+          // Ensure focus is inside the probed overlay before testing Escape CloseRequest +
+          // focus restoration (a single-item non-modal popover may Tab out to the page).
+          await page.evaluate(() => {
+            const win = window as unknown as {
+              __axmProbeRefs?: { targetOverlay: HTMLElement | null };
+            };
+            const target = win.__axmProbeRefs?.targetOverlay;
+            if (!target) return;
+            const active = document.activeElement;
+            if (!active || !target.contains(active)) {
+              const insideFocusable = target.querySelector<HTMLElement>(
+                "button:not([disabled]), a[href], input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+              );
+              insideFocusable?.focus({ preventScroll: true });
+            }
+          });
+
+          // Issue Escape CloseRequest and wait briefly for close animations
+          await page.keyboard.press("Escape");
+          await waitFrames(page);
+
+          const afterClose = await page.evaluate(async (sel: string) => {
+            const win = window as unknown as {
+              __axmLoadedAuditor: BrowserAuditorGlobal;
+              __axmProbeRefs?: { targetOverlay: HTMLElement | null };
+            };
+            const api = win.__axmLoadedAuditor;
+            const root =
+              (sel ? document.querySelector(sel) : null) ?? document.body;
+            const targetEl = win.__axmProbeRefs?.targetOverlay ?? null;
+            const isTargetOpen = () => {
+              const openNow = api
+                .recoverAuditSurface(root)
+                .overlays.filter((o) => o.open);
+              if (targetEl) {
+                return openNow.some((o) => o.el === targetEl);
+              }
+              return openNow.length > 0;
+            };
+            const deadline = performance.now() + 180;
+            let targetStillOpen = isTargetOpen();
+            while (targetStillOpen && performance.now() < deadline) {
+              await new Promise<void>((resolve) => setTimeout(resolve, 20));
+              targetStillOpen = isTargetOpen();
+            }
+            const active = document.activeElement;
+            const droppedToBody =
+              !active ||
+              active === document.body ||
+              active === document.documentElement ||
+              !active.isConnected;
+            return {
+              targetStillOpen,
+              droppedToBody,
+              activeTag: active?.tagName.toLowerCase() ?? "none",
+              activeId: active?.id ?? "",
+            };
+          }, rootSelector);
+
+          if (afterClose.targetStillOpen) {
+            observed = { ...observed, closeRequestFailed: true };
+            overlayNote = `Trigger "${overlayPrep.name || overlayPrep.id || "button"}" opened overlay, but Escape left the probed overlay open.`;
+          } else {
+            observed = { ...observed, closeRequestVerified: true };
+            if (afterClose.droppedToBody) {
+              observed = { ...observed, focusDroppedToBody: true };
+              overlayNote = `Overlay closed on Escape, but focus dropped to <${afterClose.activeTag}>.`;
+            } else {
+              observed = { ...observed, focusReturnVerified: true };
+              overlayNote = `Verified open -> Tab explore -> Escape close -> focus return (<${afterClose.activeTag}${afterClose.activeId ? `#${afterClose.activeId}` : ""}>).`;
+            }
+          }
+        } else {
+          overlayNote = `Clicked trigger "${overlayPrep.name || overlayPrep.id || "button"}", but no detectable overlay opened.`;
         }
-      } catch {
-        // Skip non-clickable buttons
+      } catch (err) {
+        overlayNote = `Overlay probe skipped (${err instanceof Error ? err.message : String(err)}).`;
       }
     }
-    if (swapped.length > 0) {
-      observed = { ...observed, labelSwapInvokes: swapped };
+
+    // Probe 3 (opt-in): Check safe non-form buttons (with or without IDs) for
+    // binary label-swapping invokes without aria-pressed.
+    if (runClickProbes) {
+      const candidateButtons = await page.evaluate((sel: string) => {
+        const win = window as unknown as {
+          __axmLoadedAuditor: BrowserAuditorGlobal;
+          __axmProbeRefs?: {
+            trigger: HTMLButtonElement | null;
+            preOpenOverlays: HTMLElement[];
+            targetOverlay: HTMLElement | null;
+            clickButtons: HTMLButtonElement[];
+          };
+        };
+        const api = win.__axmLoadedAuditor;
+        const root =
+          (sel ? document.querySelector(sel) : null) ?? document.body;
+        const unsafeVerbRe =
+          /\b(save|send|buy|publish|submit|delete|remove|reset|clear|apply|confirm|pay|checkout|order|close|dismiss|cancel|open|more)\b/i;
+        const refs: HTMLButtonElement[] = [];
+        const items: Array<{ index: number; name: string }> = [];
+        for (const btn of root.querySelectorAll<HTMLButtonElement>("button")) {
+          if (!api.isElementVisible(btn) || btn.disabled) continue;
+          if (btn.closest("form")) continue;
+          const haspopup = btn.getAttribute("aria-haspopup")?.toLowerCase();
+          if (
+            btn.hasAttribute("popovertarget") ||
+            btn.hasAttribute("commandfor") ||
+            btn.hasAttribute("aria-pressed") ||
+            btn.hasAttribute("aria-selected") ||
+            (haspopup && haspopup !== "false") ||
+            btn.type === "submit" ||
+            btn.type === "reset"
+          ) {
+            continue;
+          }
+          const role = btn.getAttribute("role");
+          if (role === "tab" || role === "slider") continue;
+          const name = api.getAccessibleName(btn);
+          if (!name || unsafeVerbRe.test(name)) {
+            continue;
+          }
+          const index = refs.length;
+          refs.push(btn);
+          items.push({ index, name });
+          if (refs.length >= 6) break;
+        }
+        win.__axmProbeRefs = {
+          trigger: win.__axmProbeRefs?.trigger ?? null,
+          preOpenOverlays: win.__axmProbeRefs?.preOpenOverlays ?? [],
+          targetOverlay: win.__axmProbeRefs?.targetOverlay ?? null,
+          clickButtons: refs,
+        };
+        return items;
+      }, rootSelector);
+
+      const swapped: string[] = [];
+      for (const item of candidateButtons) {
+        try {
+          const clicked = await page.evaluate((idx: number) => {
+            const win = window as unknown as {
+              __axmProbeRefs?: { clickButtons: HTMLButtonElement[] };
+            };
+            const btn = win.__axmProbeRefs?.clickButtons[idx];
+            if (!btn || !btn.isConnected || btn.disabled) return false;
+            btn.click();
+            return true;
+          }, item.index);
+          if (!clicked) continue;
+          await waitFrames(page);
+          labelSwapButtonsChecked++;
+          const after = await page.evaluate((idx: number) => {
+            const win = window as unknown as {
+              __axmLoadedAuditor: BrowserAuditorGlobal;
+              __axmProbeRefs?: { clickButtons: HTMLButtonElement[] };
+            };
+            const api = win.__axmLoadedAuditor;
+            const btn = win.__axmProbeRefs?.clickButtons[idx];
+            if (!btn || !btn.isConnected) return null;
+            return {
+              name: api.getAccessibleName(btn),
+              hasPressed: btn.hasAttribute("aria-pressed"),
+            };
+          }, item.index);
+          if (
+            after &&
+            !after.hasPressed &&
+            after.name &&
+            after.name !== item.name
+          ) {
+            // Click a second time to verify binary flip-back and restore page state
+            await page.evaluate((idx: number) => {
+              const win = window as unknown as {
+                __axmProbeRefs?: { clickButtons: HTMLButtonElement[] };
+              };
+              win.__axmProbeRefs?.clickButtons[idx]?.click();
+            }, item.index);
+            await waitFrames(page);
+            const restored = await page.evaluate((idx: number) => {
+              const win = window as unknown as {
+                __axmLoadedAuditor: BrowserAuditorGlobal;
+                __axmProbeRefs?: { clickButtons: HTMLButtonElement[] };
+              };
+              const api = win.__axmLoadedAuditor;
+              const btn = win.__axmProbeRefs?.clickButtons[idx];
+              return btn && btn.isConnected ? api.getAccessibleName(btn) : "";
+            }, item.index);
+            if (restored === item.name) {
+              swapped.push(`"${item.name}" <-> "${after.name}"`);
+            }
+          }
+        } catch {
+          // Skip non-clickable buttons
+        }
+      }
+      if (swapped.length > 0) {
+        observed = { ...observed, labelSwapInvokes: swapped };
+      }
     }
+  } finally {
+    await page
+      .evaluate(() => {
+        delete (window as unknown as { __axmProbeRefs?: unknown })
+          .__axmProbeRefs;
+      })
+      .catch(() => {});
   }
 
   const finalRun = await runSerializedSnapshot(page, rootSelector, observed);

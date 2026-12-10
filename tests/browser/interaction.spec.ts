@@ -500,4 +500,84 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       probedReport.results.find((r) => r.id === "focus-survives-close")?.status,
     ).toBe("pass");
   });
+
+  test("audit(page, { probe: true, probeClicks: true }) handles ID-less triggers, stacked dialogs, ID-less toggles, and built dist imports", async ({
+    page,
+  }) => {
+    // Exercise the emitted dist/index.js (with esbuild dist/chunks/ splitting)
+    const { audit: distAudit } =
+      await import("../../packages/interaction/dist/index.js");
+
+    // 1. Form submit button with aria-haspopup="dialog" precedes an ID-less safe popover trigger,
+    //    plus an ID-less button that swaps its label on click without aria-pressed.
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head><style>button { min-width: 44px; min-height: 44px; }</style></head>
+        <body>
+          <form onsubmit="window.__formSubmitted = true; return false;">
+            <button aria-haspopup="dialog">Submit form</button>
+          </form>
+          <button type="button" popovertarget="idless-pop">Open info</button>
+          <div id="idless-pop" popover="auto" role="dialog" aria-label="Info">
+            <button type="button">Inside info</button>
+          </div>
+          <button type="button" onclick="this.textContent = this.textContent === 'Follow' ? 'Unfollow' : 'Follow'">Follow</button>
+        </body>
+      </html>
+    `);
+
+    const report = await distAudit(page, { probe: true, probeClicks: true });
+    expect(
+      await page.evaluate(() =>
+        Boolean(
+          (window as unknown as { __formSubmitted?: boolean }).__formSubmitted,
+        ),
+      ),
+    ).toBe(false);
+    expect(report.probes?.overlayProbed).toBe(true);
+    expect(
+      report.results.find(
+        (r: { id: string }) => r.id === "native-close-request",
+      )?.status,
+    ).toBe("pass");
+    expect(
+      report.results.find(
+        (r: { id: string }) => r.id === "semantic-controls-and-toggles",
+      )?.status,
+    ).toBe("warn");
+
+    // 2. Stacked native <dialog>s: Escape dismisses only the topmost dialog, leaving parent open.
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head><style>button { min-width: 44px; min-height: 44px; }</style></head>
+        <body>
+          <dialog id="parent-dlg"><button type="button">Parent action</button></dialog>
+          <dialog id="child-dlg"><button type="button" autofocus>Child action</button></dialog>
+        </body>
+      </html>
+    `);
+    await page.evaluate(() => {
+      (document.getElementById("parent-dlg") as HTMLDialogElement).showModal();
+      (document.getElementById("child-dlg") as HTMLDialogElement).showModal();
+    });
+
+    const stackedReport = await distAudit(page, { probe: true });
+    expect(
+      stackedReport.results.find(
+        (r: { id: string }) => r.id === "native-close-request",
+      )?.status,
+    ).toBe("pass");
+    expect(
+      await page.evaluate(
+        () => (document.getElementById("parent-dlg") as HTMLDialogElement).open,
+      ),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        () => (document.getElementById("child-dlg") as HTMLDialogElement).open,
+      ),
+    ).toBe(false);
+  });
 });
