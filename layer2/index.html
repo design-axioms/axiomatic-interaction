@@ -45,15 +45,16 @@
               <option value="Android">Android (Chrome TalkBack, Back, Gboard)</option>
               <option value="Xbox Edge">Xbox Edge (D-pad spatial nav, A/B CloseRequest)</option>
               <option value="Windows NVDA">Windows PC (Edge + NVDA)</option>
+              <option value="Apple Vision Pro">Apple Vision Pro (visionOS Safari)</option>
             </select>
           </div>
 
           <div class="field field-grow">
-            <label for="device-meta">Device / OS / Browser Build Notes</label>
+            <label for="device-meta">Hardware / Session Notes</label>
             <input
               type="text"
               id="device-meta"
-              placeholder="e.g. iPhone 16 Pro iOS 19.2 Safari, or Xbox Series X Edge"
+              placeholder="e.g. iPhone 16 Pro, Xbox Series X, or CI runner"
               autocomplete="off"
             />
           </div>
@@ -71,12 +72,36 @@
           </div>
         </div>
 
+        <div class="provenance-grid" aria-label="Structured run provenance">
+          <div class="field">
+            <label for="prov-os-version">OS &amp; Version</label>
+            <input type="text" id="prov-os-version" placeholder="e.g. Windows 11 24H2 / macOS 15.4" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="prov-browser-name">Browser</label>
+            <input type="text" id="prov-browser-name" placeholder="e.g. Edge / Safari / Chrome" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="prov-browser-version">Browser Version</label>
+            <input type="text" id="prov-browser-version" placeholder="e.g. 134.0 / 18.4" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="prov-at-name">Assistive Tech</label>
+            <input type="text" id="prov-at-name" placeholder="e.g. NVDA / VoiceOver / TalkBack / None" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="prov-at-version">AT Version</label>
+            <input type="text" id="prov-at-version" placeholder="e.g. 2024.4.2 / built-in" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="prov-build-sha">Build SHA</label>
+            <input type="text" id="prov-build-sha" placeholder="e.g. git rev-parse --short HEAD" autocomplete="off" />
+          </div>
+        </div>
+
         <div class="env-strip">
           <span class="env-pill" id="env-detected">Detecting environment&hellip;</span>
           <span class="env-pill" id="env-capabilities">Checking APIs&hellip;</span>
-          <span class="env-pill env-gap">
-            visionOS / Apple Vision Pro: [Unverified / Gap — hardware pending]
-          </span>
         </div>
 
         <p id="save-report-status" class="muted small" style="margin-top: 8px"></p>
@@ -117,8 +142,8 @@
           <p class="station-goal">
             Run this 5-step smoke pass first on every device. Exercises the flagship Investigation
             card replica: <strong>Follow</strong> toggle (<code>aria-pressed</code>),
-            <strong>Width</strong> slider (<code>installAdjust</code> + single-pointer step
-            buttons), <strong><code>#hero-session</code></strong> jump link, and
+            <strong>Width</strong> native <code>&lt;input type="range"&gt;</code> + single-pointer
+            step buttons, <strong><code>#hero-session</code></strong> jump link, and
             <strong>Notes</strong> modal <code>&lt;dialog&gt;</code> with an autofocused
             <code>&lt;textarea&gt;</code>.
           </p>
@@ -145,6 +170,7 @@
               </div>
 
               <div class="adjust-row">
+                <label for="hero-width-slider" class="range-label">Card width</label>
                 <button
                   type="button"
                   id="hero-width-dec"
@@ -153,14 +179,15 @@
                 >
                   &minus;20px
                 </button>
-                <button
-                  type="button"
+                <input
+                  type="range"
                   id="hero-width-slider"
-                  class="btn btn-slider"
-                  aria-label="Investigation card width"
-                >
-                  Card width: <span id="hero-width-value">520 px</span>
-                </button>
+                  class="native-range"
+                  min="280"
+                  max="640"
+                  step="20"
+                  value="520"
+                />
                 <button
                   type="button"
                   id="hero-width-inc"
@@ -169,6 +196,9 @@
                 >
                   +20px
                 </button>
+                <output for="hero-width-slider" id="hero-width-value" class="range-readout">
+                  520 px
+                </output>
               </div>
 
               <div class="control-row">
@@ -210,6 +240,7 @@
                 <textarea
                   id="hero-notes-textarea"
                   rows="3"
+                  autofocus
                   placeholder="Type a short note, then press Back / B / Escape..."
                 ></textarea>
               </div>
@@ -249,8 +280,8 @@
             <span class="verdict-pill" data-verdict-badge="T-AT-STATUS">Unrun</span>
           </div>
           <p class="station-goal">
-            Tests <code>Choose</code> (roving tabs), <code>Reorder</code> (<code>installReorder</code>),
-            and <code>Adjust</code> (<code>installAdjust</code> + single-pointer buttons) updating a
+            Tests roving tabs, move-the-neighbour + <code>aria-disabled</code> list reordering, and
+            native <code>&lt;input type="range"&gt;</code> + single-pointer step buttons updating a
             debounced polite <code>role="status" aria-live="polite"</code> region. Compare VoiceOver
             Caption Panel, TalkBack, or NVDA Speech Viewer output against the Expected Utterances
             below.
@@ -267,13 +298,12 @@
                 </li>
                 <li>
                   <strong>Reorder (Move Beta up):</strong> Announces
-                  <code>"Moved 'Beta' to position 1 of 3."</code> without dropping focus out of the
-                  Beta row.
+                  <code>"Moved 'Beta' to position 1 of 3."</code> while keeping focus right on
+                  <strong>Move Beta up</strong> (marked <code>aria-disabled="true"</code>).
                 </li>
                 <li>
-                  <strong>Adjust slider (+25 ms):</strong> Announces
-                  <code>"275 milliseconds"</code> (<code>aria-valuetext</code>) followed by
-                  <code>"Cadence window set to 275 milliseconds (...)."</code>
+                  <strong>Adjust range (+25 ms):</strong> Native range announces <code>275</code>
+                  followed by <code>"Cadence window set to 275 milliseconds (...)."</code>
                 </li>
               </ul>
             </div>
@@ -332,7 +362,7 @@
               debounced status region updates politely below.
             </div>
 
-            <h3>1b. Reorder Queue (<code>installReorder</code>)</h3>
+            <h3>1b. Reorder Queue (Move-the-Neighbour + <code>aria-disabled</code>)</h3>
             <div id="vo-reorder-list" class="reorder-list" role="list" aria-label="Priority queue">
               <div
                 class="reorder-item"
@@ -348,6 +378,7 @@
                     type="button"
                     class="btn btn-secondary"
                     data-reorder-up
+                    aria-disabled="true"
                     aria-label="Move Alpha up"
                   >
                     Move Up
@@ -412,6 +443,7 @@
                     type="button"
                     class="btn btn-secondary"
                     data-reorder-down
+                    aria-disabled="true"
                     aria-label="Move Gamma down"
                   >
                     Move Down
@@ -420,8 +452,9 @@
               </div>
             </div>
 
-            <h3>1c. Adjust Slider (<code>installAdjust</code> + Single-Pointer Parity)</h3>
+            <h3>1c. Native Range (<code>&lt;input type="range"&gt;</code> + Single-Pointer Parity)</h3>
             <div class="adjust-row">
+              <label for="vo-adjust-slider" class="range-label">Cadence window</label>
               <button
                 type="button"
                 id="vo-adjust-dec"
@@ -430,14 +463,15 @@
               >
                 &minus;25 ms
               </button>
-              <button
-                type="button"
+              <input
+                type="range"
                 id="vo-adjust-slider"
-                class="btn btn-slider"
-                aria-label="Cadence window"
-              >
-                Cadence window: <span id="vo-adjust-value">250 ms</span>
-              </button>
+                class="native-range"
+                min="0"
+                max="500"
+                step="25"
+                value="250"
+              />
               <button
                 type="button"
                 id="vo-adjust-inc"
@@ -446,9 +480,12 @@
               >
                 +25 ms
               </button>
+              <output for="vo-adjust-slider" id="vo-adjust-value" class="range-readout">
+                250 ms
+              </output>
               <span class="muted small">
                 Controls live debounce delay (0&ndash;500 ms) for the status region below. Drag,
-                use Arrow / Shift+Arrow / Home / End, or tap &minus;/+.
+                use Arrow / Home / End, or tap &minus;/+.
               </span>
             </div>
 
@@ -475,7 +512,7 @@
             <div>
               <span class="station-id">T-CLOSE-REQ</span>
               <h2 id="heading-T-CLOSE-REQ">
-                Modality-Agnostic <code>CloseRequest</code> &amp; <code>createReturnPolicy</code>
+                Modality-Agnostic <code>CloseRequest</code> &amp; Focus Recovery
               </h2>
             </div>
             <span class="verdict-pill" data-verdict-badge="T-CLOSE-REQ">Unrun</span>
@@ -483,18 +520,18 @@
           <p class="station-goal">
             Tests native <code>&lt;dialog&gt;</code>, <code>&lt;dialog&gt;</code> with
             <code>&lt;textarea&gt;</code> (OSK-first dismiss), <code>[popover="auto"]</code>,
-            <code>watchCloseRequest({ useCloseWatcher: true })</code>, and a deliberate
-            <strong>Broken <code>&lt;div&gt;</code> Modal (Escape keydown only)</strong> control.
-            Run on a fresh page load (without clicking hash chips first) so Xbox <strong>B</strong>
-            / Android <strong>Back</strong> isn't confounded by in-page hash history; also verify
-            Back still navigates when nothing is open.
+            native <code>CloseWatcher</code> (with <em>no</em> synthetic Escape fallback), and a
+            deliberate <strong>Broken <code>&lt;div&gt;</code> Modal (Escape keydown only)</strong>
+            negative control. Run on a fresh page load so Xbox <strong>B</strong> / Android
+            <strong>Back</strong> isn't confounded by in-page hash history; also verify Back still
+            navigates when nothing is open.
           </p>
 
           <div class="specimen-box">
             <div class="control-row">
               <label class="checkbox-label" for="close-hide-trigger">
                 <input type="checkbox" id="close-hide-trigger" class="big-checkbox" />
-                <span>Hide trigger while open (test <code>createReturnPolicy</code> fallback)</span>
+                <span>Hide trigger while open (test operation-specific fallback target)</span>
               </label>
               <button type="button" id="close-restore-triggers" class="btn btn-secondary" hidden>
                 Restore Hidden Trigger
@@ -564,6 +601,7 @@
                 <textarea
                   id="l2-dialog-textarea"
                   rows="3"
+                  autofocus
                   placeholder="Tap here to raise the OSK, then test Back / B..."
                 ></textarea>
               </div>
@@ -608,12 +646,12 @@
               hidden
             >
               <h3 id="l2-watcher-title">
-                Host Surface (<code>watchCloseRequest</code> + <code>useCloseWatcher: true</code>)
+                Host Surface (Native <code>CloseWatcher</code> Only)
               </h3>
-              <p>
-                Wired directly to <code>watchCloseRequest(..., { useCloseWatcher: true })</code>
-                (installed on open, disposed on close). Dismiss with Android Back, Xbox B, or Escape
-                to observe <code>closewatcher</code> vs <code>escape</code> fallback.
+              <p id="l2-watcher-support-note">
+                Wired directly to native <code>new CloseWatcher()</code> with <em>no</em> synthetic
+                <code>Escape</code> keydown fallback. Dismiss with Android Back, Xbox B, or Escape
+                to test genuine browser <code>CloseWatcher</code> support.
               </p>
               <div class="control-row">
                 <button type="button" id="l2-watcher-inside-btn" class="btn btn-secondary">
@@ -825,12 +863,13 @@
             <span class="verdict-pill" data-verdict-badge="T-IME-COMPOSE">Unrun</span>
           </div>
           <p class="station-goal">
-            Type with Japanese/Chinese/Korean or dead-key IME in the fields below inside an active
-            shortcut &amp; dismissal scope. Pressing <strong>Escape</strong>,
-            <strong>Arrow</strong>, <code>k</code>, or <code>/</code> mid-composition must operate
-            on the IME candidate window <em>without</em> firing the wired shortcut or dismissing the
-            armed banner. Outside composition, <code>/</code> and <code>k</code> fire the shortcut
-            readout below and <code>Escape</code> dismisses the banner.
+            Type with Japanese/Chinese/Korean or dead-key IME on desktop <em>or</em> mobile soft
+            keyboards (iOS Romaji / Android Gboard Japanese or Pinyin) inside the active shortcut
+            &amp; dismissal scope. Pressing <strong>Escape</strong>, <strong>Arrow</strong>,
+            <code>k</code>, or <code>/</code> mid-composition must operate on the IME candidate
+            window <em>without</em> firing the wired shortcut or dismissing the armed banner. On
+            mobile CJK keyboards, verify <code>compositionstart/update/end</code> counters advance
+            and candidate selection commits text cleanly without firing shortcuts.
           </p>
 
           <div class="specimen-box" id="ime-scope-box">
@@ -917,7 +956,8 @@
             <code>&lt;section aria-labelledby&gt;</code>, <code>&lt;article aria-labelledby&gt;</code>)
             and <strong>Flat &lt;div&gt; Soup</strong> with <em>identical button controls</em> so
             only Region grouping differs. Verify iOS Switch Control item-grouping behavior plus
-            <code>installReorder</code> boundary focus handoff when moving Step 2 to position 1.
+            move-the-neighbour + <code>aria-disabled</code> boundary retention when moving Step 2 to
+            position 1.
           </p>
 
           <div class="specimen-box">
@@ -946,8 +986,8 @@
             <div class="status-box">
               <span class="status-label">Switch Reorder Status:</span>
               <p id="switch-status-channel" role="status" aria-live="polite" aria-atomic="true">
-                Move Step 2 up to position 1 and confirm focus hands off to Move Down instead of
-                dropping to document.body.
+                Move Step 2 up to position 1 and confirm focus stays on Move Step 2 up
+                (marked aria-disabled="true") instead of dropping to document.body.
               </p>
             </div>
           </div>
@@ -977,14 +1017,14 @@
             Activate both links via touch tap, VoiceOver/TalkBack/NVDA, and Xbox <strong>A</strong>.
             (Desktop mouse-click engine parity is already covered in Layer 1b Playwright.) Record
             actual focus, visible ring, viewport landing, and AT reading position as observations.
-            Note: <code>#l2-dest-visible-only</code> intentionally triggers an advisory Layer 1a
-            <code>I8 WARN</code>.
+            Note: <code>#l2-dest-visible-only</code> intentionally illustrates the
+            <code>:focus-visible</code>-only engine-gap note in <code>hash-target-visible</code>.
           </p>
 
           <div class="specimen-box">
             <div class="control-row">
               <a class="btn btn-primary" href="#l2-dest-good" id="hash-link-good">
-                Jump to #l2-dest-good (explicit :focus)
+                Jump to #l2-dest-good (:target + :focus)
               </a>
               <a class="btn btn-secondary" href="#l2-dest-visible-only" id="hash-link-visible-only">
                 Jump to #l2-dest-visible-only (:focus-visible only)
@@ -1003,10 +1043,11 @@
                 tabindex="-1"
                 aria-labelledby="l2-dest-good-h"
               >
-                <h3 id="l2-dest-good-h">Destination A: Explicit <code>:focus</code> Rule</h3>
+                <h3 id="l2-dest-good-h">Destination A: <code>:target</code> + <code>:focus</code> Rule</h3>
                 <p>
-                  Declares <code>#l2-dest-good:focus</code> directly. Record whether focus landing
-                  remains visible on touch, screen reader, and gamepad activation.
+                  Declares <code>#l2-dest-good:target</code> and <code>#l2-dest-good:focus</code>.
+                  Record whether arrival remains visible on touch, screen reader, and gamepad
+                  activation.
                 </p>
               </section>
 

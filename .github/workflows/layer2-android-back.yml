@@ -1,0 +1,65 @@
+name: Layer 2 Android KEYCODE_BACK
+
+on:
+  pull_request:
+    paths:
+      - "packages/interaction/**"
+      - "layer2/**"
+      - "scripts/layer2-ci/**"
+      - ".github/workflows/layer2-android-back.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/interaction/**"
+      - "layer2/**"
+      - "scripts/layer2-ci/**"
+      - ".github/workflows/layer2-android-back.yml"
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-back:
+    name: Android Emulator API 36 (Chrome + KEYCODE_BACK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build && pnpm layer2:build
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android KEYCODE_BACK Smoke on API 36 Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: node scripts/layer2-ci/android-back-smoke.ts
+      - name: Upload Android KEYCODE_BACK Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer2-android-back-report
+          path: layer2/reports/ci-android-back-smoke.*
+          if-no-files-found: warn

@@ -1,12 +1,14 @@
 {
   "name": "@design-axioms/interaction",
   "version": "0.1.0-alpha.1",
-  "description": "Experimental: non-invasive Web-Native Interaction Semantics auditor (I1–I10) and narrow Baseline-gap shims (createReturnPolicy, watchCloseRequest, installAdjust, installReorder).",
+  "description": "Dev-time Playwright and browser auditor for web-native interaction semantics, plus copyable HTML/CSS patterns.",
   "keywords": [
     "axiomatic",
     "interaction",
     "accessibility",
     "a11y",
+    "playwright",
+    "audit",
     "popover",
     "dialog",
     "focus",
@@ -28,23 +30,23 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "import": "./dist/playwright.js"
+    },
     "./auditor": {
       "types": "./dist/auditor.d.ts",
       "import": "./dist/auditor.js"
-    },
-    "./shims": {
-      "types": "./dist/shims.d.ts",
-      "import": "./dist/shims.js"
     },
     "./auditor.iife.js": "./dist/auditor.iife.js"
   },
   "files": [
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/playwright.js",
+    "dist/playwright.d.ts",
     "dist/auditor.js",
     "dist/auditor.d.ts",
-    "dist/shims.js",
-    "dist/shims.d.ts",
     "dist/auditor.iife.js",
     "dist/chunks/*.js",
     "LICENSE-MIT",
@@ -55,11 +57,14 @@
     "tag": "alpha"
   },
   "scripts": {
-    "build": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.json && esbuild index.ts auditor.ts shims.ts --bundle --splitting --format=esm --target=es2024 --outdir=dist --chunk-names=chunks/[name]-[hash] && esbuild auditor.ts --bundle --format=iife --global-name=__axmAuditor --target=es2024 --outfile=dist/auditor.iife.js",
+    "build": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.json && esbuild index.ts playwright.ts auditor.ts --bundle --splitting --format=esm --platform=neutral --main-fields=module,main --external:node:* --external:dom-accessibility-api --target=es2024 --outdir=dist --chunk-names=chunks/[name]-[hash] && esbuild auditor.ts --bundle --format=iife --global-name=__axmAuditor --platform=browser --target=es2024 --outfile=dist/auditor.iife.js",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "dom-accessibility-api": "^0.7.1"
   }
 }

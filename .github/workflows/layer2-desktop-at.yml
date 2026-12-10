@@ -1,0 +1,89 @@
+name: Layer 2 Desktop AT (NVDA + Nightly VoiceOver)
+
+on:
+  pull_request:
+    paths:
+      - "packages/interaction/**"
+      - "layer2/**"
+      - "scripts/layer2-ci/**"
+      - ".github/workflows/layer2-desktop-at.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/interaction/**"
+      - "layer2/**"
+      - "scripts/layer2-ci/**"
+      - ".github/workflows/layer2-desktop-at.yml"
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nvda-windows:
+    name: Windows NVDA (Guidepup)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build && pnpm layer2:build
+      - run: pnpm exec playwright install chromium
+      - name: Install @guidepup/guidepup for runner
+        run: npm install --no-save @guidepup/guidepup
+      - name: Setup Guidepup NVDA
+        uses: guidepup/setup-action@0.21.0
+      - name: Ensure NVDA assets installed in project
+        run: npx -y @guidepup/setup install
+      - name: Run NVDA Layer 2 Smoke
+        run: node scripts/layer2-ci/nvda-smoke.ts
+      - name: Upload NVDA Speech Log Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer2-nvda-speech-log
+          path: layer2/reports/ci-nvda-smoke.*
+          if-no-files-found: warn
+
+  voiceover-macos:
+    name: macOS VoiceOver + Safari (Guidepup Nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build && pnpm layer2:build
+      - name: Install @guidepup/guidepup for runner
+        run: npm install --no-save @guidepup/guidepup
+      - name: Setup Guidepup VoiceOver
+        uses: guidepup/setup-action@0.21.0
+      - name: Run VoiceOver + Safari Layer 2 Smoke
+        run: node scripts/layer2-ci/voiceover-smoke.ts
+      - name: Upload VoiceOver Speech Log Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer2-voiceover-speech-log
+          path: layer2/reports/ci-voiceover-smoke.*
+          if-no-files-found: warn

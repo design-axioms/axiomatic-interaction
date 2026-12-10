@@ -83,10 +83,6 @@
   display: none !important;
 }
 
-html {
-  scroll-behavior: smooth;
-}
-
 body {
   margin: 0;
   background: var(--bg);
@@ -151,10 +147,12 @@ textarea:focus-visible,
   outline-offset: 3px;
 }
 
-/* Explicit :focus rules for programmatic #hash / skip destinations (Q2) */
+/* Explicit :target and :focus rules for programmatic #hash / skip destinations */
 #stations-root:focus,
 .station-card:focus,
+#hero-session:target,
 #hero-session:focus,
+#l2-dest-good:target,
 #l2-dest-good:focus {
   outline: 4px solid var(--focus-ring);
   outline-offset: 4px;
@@ -235,6 +233,17 @@ textarea:focus-visible,
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 16px;
+}
+
+.provenance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.provenance-grid .field {
+  min-width: 0;
 }
 
 .field {
@@ -427,9 +436,31 @@ textarea {
   line-height: 1.2;
 }
 
-.btn:disabled {
-  opacity: 0.5;
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
   cursor: not-allowed;
+}
+
+.range-label {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.native-range {
+  min-height: 44px;
+  min-width: 180px;
+  flex: 0 1 240px;
+  accent-color: var(--selection-accent);
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+.range-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  font-size: 0.92rem;
+  min-width: 72px;
 }
 
 .btn-primary {
@@ -885,6 +916,11 @@ textarea {
   color: var(--warn-text);
 }
 
+.verdict-NA {
+  background: var(--blocked-bg);
+  color: var(--blocked-text);
+}
+
 /* Telemetry sidebar */
 .telemetry-column {
   position: sticky;
@@ -1006,6 +1042,12 @@ textarea {
     border-color: Highlight;
   }
 
+  .btn[aria-disabled="true"] {
+    opacity: 1;
+    color: GrayText;
+    border-color: GrayText;
+  }
+
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
@@ -1015,7 +1057,9 @@ textarea {
   [role="slider"]:focus-visible,
   #stations-root:focus,
   .station-card:focus,
+  #hero-session:target,
   #hero-session:focus,
+  #l2-dest-good:target,
   #l2-dest-good:focus,
   #l2-dest-visible-only:focus-visible {
     outline: 3px solid Highlight;

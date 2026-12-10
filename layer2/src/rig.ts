@@ -3,12 +3,6 @@ import {
   computeSwitchScanStats,
   getAccessibleName,
 } from "../../packages/interaction/auditor.ts";
-import {
-  createReturnPolicy,
-  installAdjust,
-  installReorder,
-  watchCloseRequest,
-} from "../../packages/interaction/shims.ts";
 
 const VALID_PROFILES = [
   "macOS VoiceOver",
@@ -16,11 +10,12 @@ const VALID_PROFILES = [
   "Android",
   "Xbox Edge",
   "Windows NVDA",
+  "Apple Vision Pro",
 ] as const;
 
 type ProfileId = (typeof VALID_PROFILES)[number];
 
-type Verdict = "Unrun" | "Pass" | "Fail" | "Blocked";
+type Verdict = "Unrun" | "Pass" | "Fail" | "Blocked" | "N/A";
 
 const STATION_IDS = [
   "T-HERO-SMOKE",
@@ -40,8 +35,18 @@ interface StationRecord {
   updatedAt: string | null;
 }
 
+interface RunProvenance {
+  osVersion: string;
+  browserName: string;
+  browserVersion: string;
+  atName: string;
+  atVersion: string;
+  buildSha: string;
+}
+
 interface PlatformSession {
   deviceMeta: string;
+  provenance: RunProvenance;
   stations: Record<StationId, StationRecord>;
   lastUpdatedAt: string | null;
 }
@@ -52,8 +57,25 @@ interface PersistedState {
   byPlatform: Record<ProfileId, PlatformSession>;
 }
 
+interface NativeCloseWatcher {
+  addEventListener(
+    type: "close",
+    listener: () => void,
+    options?: { readonly once?: boolean },
+  ): void;
+  destroy(): void;
+}
+
+type CloseWatcherConstructor = new () => NativeCloseWatcher;
+
 const STORAGE_KEY = "axm-layer2-rig-v2";
-const VERDICTS: readonly Verdict[] = ["Unrun", "Pass", "Fail", "Blocked"];
+const VERDICTS: readonly Verdict[] = [
+  "Unrun",
+  "Pass",
+  "Fail",
+  "Blocked",
+  "N/A",
+];
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -77,6 +99,17 @@ function detectProfile(): ProfileId {
   return "macOS VoiceOver";
 }
 
+function defaultProvenance(): RunProvenance {
+  return {
+    osVersion: "",
+    browserName: "",
+    browserVersion: "",
+    atName: "",
+    atVersion: "",
+    buildSha: "",
+  };
+}
+
 function defaultStations(): Record<StationId, StationRecord> {
   return {
     "T-HERO-SMOKE": { verdict: "Unrun", notes: "", updatedAt: null },
@@ -92,6 +125,7 @@ function defaultStations(): Record<StationId, StationRecord> {
 function defaultPlatformSession(): PlatformSession {
   return {
     deviceMeta: "",
+    provenance: defaultProvenance(),
     stations: defaultStations(),
     lastUpdatedAt: null,
   };
@@ -104,6 +138,7 @@ function defaultByPlatform(): Record<ProfileId, PlatformSession> {
     Android: defaultPlatformSession(),
     "Xbox Edge": defaultPlatformSession(),
     "Windows NVDA": defaultPlatformSession(),
+    "Apple Vision Pro": defaultPlatformSession(),
   };
 }
 
@@ -115,6 +150,18 @@ function parseSession(
   session.deviceMeta = typeof raw.deviceMeta === "string" ? raw.deviceMeta : "";
   session.lastUpdatedAt =
     typeof raw.lastUpdatedAt === "string" ? raw.lastUpdatedAt : null;
+  if (raw.provenance && typeof raw.provenance === "object") {
+    const p = raw.provenance as Partial<RunProvenance>;
+    session.provenance = {
+      osVersion: typeof p.osVersion === "string" ? p.osVersion : "",
+      browserName: typeof p.browserName === "string" ? p.browserName : "",
+      browserVersion:
+        typeof p.browserVersion === "string" ? p.browserVersion : "",
+      atName: typeof p.atName === "string" ? p.atName : "",
+      atVersion: typeof p.atVersion === "string" ? p.atVersion : "",
+      buildSha: typeof p.buildSha === "string" ? p.buildSha : "",
+    };
+  }
   if (raw.stations) {
     for (const id of STATION_IDS) {
       const entry = raw.stations[id];
@@ -199,11 +246,229 @@ function setReadoutParts(
   host.replaceChildren(...nodes);
 }
 
+function isFocusableElement(el: HTMLElement | null): el is HTMLElement {
+  if (!el || !el.isConnected) return false;
+  if (el.hidden || el.closest("[hidden], [inert]")) return false;
+  if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+  return el.getClientRects().length > 0;
+}
+
+/**
+ * Operation-specific focus recovery used ONLY after an overlay closes when
+ * the trigger may have been hidden/removed while open. Yields if native close
+ * or light-dismiss already placed focus on another connected control.
+ */
+function recoverFocusAfterClose(
+  invoker: HTMLElement,
+  fallback: HTMLElement,
+  overlay: HTMLElement,
+  _options: { readonly yieldIfRedirected?: boolean } = {},
+): HTMLElement | null {
+  const active = document.activeElement;
+  // Never steal focus away if native close, light-dismiss, or subsequent user
+  // navigation already placed focus on a connected control outside the overlay.
+  if (
+    active instanceof HTMLElement &&
+    active !== document.body &&
+    active !== document.documentElement &&
+    active.isConnected &&
+    !overlay.contains(active)
+  ) {
+    return active === invoker ? invoker : null;
+  }
+  if (isFocusableElement(invoker)) {
+    invoker.focus({ preventScroll: true });
+    return invoker;
+  }
+  if (isFocusableElement(fallback)) {
+    fallback.focus({ preventScroll: true });
+    return fallback;
+  }
+  return null;
+}
+
+function moveSiblingNode(
+  parent: HTMLElement,
+  node: Element,
+  before: Node | null,
+): void {
+  const maybeParent = parent as HTMLElement & {
+    moveBefore?: (moved: Node, child: Node | null) => void;
+  };
+  if (typeof maybeParent.moveBefore === "function") {
+    try {
+      maybeParent.moveBefore(node, before);
+      return;
+    } catch {
+      // Fall back to insertBefore
+    }
+  }
+  parent.insertBefore(node, before);
+}
+
+/**
+ * Distilled web-native list reorder pattern:
+ * - Moves the neighbour around the active item so the focused button never detaches.
+ * - Uses `aria-disabled="true"` (not native `disabled`) at list boundaries so focus stays put
+ *   and re-activating at a boundary announces "already first" / "already last".
+ */
+function wireReorderList(
+  listEl: HTMLElement,
+  options: {
+    readonly statusEl?: HTMLElement;
+    readonly onAnnounce?: (
+      ids: readonly string[],
+      announcement: string,
+    ) => void;
+  } = {},
+): { dispose(): void } {
+  const getItems = (): HTMLElement[] => [
+    ...listEl.querySelectorAll<HTMLElement>(":scope > [data-reorder-item]"),
+  ];
+
+  const syncBoundaries = (): void => {
+    const items = getItems();
+    items.forEach((item, index) => {
+      const up = item.querySelector<HTMLButtonElement>("[data-reorder-up]");
+      const down = item.querySelector<HTMLButtonElement>("[data-reorder-down]");
+      up?.setAttribute("aria-disabled", String(index === 0));
+      down?.setAttribute("aria-disabled", String(index === items.length - 1));
+    });
+  };
+
+  const announce = (message: string): void => {
+    if (options.statusEl) {
+      options.statusEl.textContent = message;
+    }
+    const ids = getItems().map((el) => el.dataset.reorderId ?? "");
+    options.onAnnounce?.(ids, message);
+  };
+
+  const onClick = (event: MouseEvent): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    const btn = target?.closest<HTMLButtonElement>(
+      "[data-reorder-up], [data-reorder-down]",
+    );
+    const item = btn?.closest<HTMLElement>("[data-reorder-item]");
+    if (!btn || !item || item.parentElement !== listEl) return;
+
+    const label =
+      item.dataset.reorderLabel ??
+      item.querySelector(".reorder-title")?.textContent?.trim() ??
+      "Item";
+
+    if (btn.hasAttribute("data-reorder-up")) {
+      const prev = item.previousElementSibling;
+      if (!prev) {
+        announce(`${label} is already first.`);
+        return;
+      }
+      // Move the previous neighbour AFTER the focused item so focus stays intact
+      moveSiblingNode(listEl, prev, item.nextElementSibling);
+    } else {
+      const next = item.nextElementSibling;
+      if (!next) {
+        announce(`${label} is already last.`);
+        return;
+      }
+      // Move the next neighbour BEFORE the focused item so focus stays intact
+      moveSiblingNode(listEl, next, item);
+    }
+
+    syncBoundaries();
+    const items = getItems();
+    const pos = items.indexOf(item) + 1;
+    announce(`Moved "${label}" to position ${pos} of ${items.length}.`);
+  };
+
+  // Optional pointer drag on explicit [data-reorder-handle]
+  let dragItem: HTMLElement | null = null;
+  let dragPointerId: number | null = null;
+
+  const onPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const handle = target?.closest<HTMLElement>("[data-reorder-handle]");
+    const item = handle?.closest<HTMLElement>("[data-reorder-item]");
+    if (!handle || !item || item.parentElement !== listEl) return;
+    dragItem = item;
+    dragPointerId = event.pointerId;
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic PointerEvents without active pointer capture
+    }
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    if (!dragItem || event.pointerId !== dragPointerId) return;
+    const listRect = listEl.getBoundingClientRect();
+    if (
+      event.clientX < listRect.left - 48 ||
+      event.clientX > listRect.right + 48
+    ) {
+      return;
+    }
+    const items = getItems();
+    const currentIndex = items.indexOf(dragItem);
+    for (let i = 0; i < items.length; i++) {
+      const candidate = items[i]!;
+      if (candidate === dragItem) continue;
+      const r = candidate.getBoundingClientRect();
+      const midY = r.top + r.height / 2;
+      if (i < currentIndex && event.clientY < midY) {
+        moveSiblingNode(listEl, dragItem, candidate);
+        syncBoundaries();
+        break;
+      }
+      if (i > currentIndex && event.clientY > midY) {
+        moveSiblingNode(listEl, dragItem, candidate.nextElementSibling);
+        syncBoundaries();
+        break;
+      }
+    }
+  };
+
+  const finishDrag = (event: PointerEvent): void => {
+    if (!dragItem || event.pointerId !== dragPointerId) return;
+    const items = getItems();
+    const pos = items.indexOf(dragItem) + 1;
+    const label = dragItem.dataset.reorderLabel ?? "Item";
+    dragItem = null;
+    dragPointerId = null;
+    syncBoundaries();
+    announce(`Moved "${label}" to position ${pos} of ${items.length}.`);
+  };
+
+  syncBoundaries();
+  listEl.addEventListener("click", onClick);
+  listEl.addEventListener("pointerdown", onPointerDown);
+  listEl.addEventListener("pointermove", onPointerMove);
+  listEl.addEventListener("pointerup", finishDrag);
+  listEl.addEventListener("pointercancel", finishDrag);
+
+  return {
+    dispose() {
+      listEl.removeEventListener("click", onClick);
+      listEl.removeEventListener("pointerdown", onPointerDown);
+      listEl.removeEventListener("pointermove", onPointerMove);
+      listEl.removeEventListener("pointerup", finishDrag);
+      listEl.removeEventListener("pointercancel", finishDrag);
+    },
+  };
+}
+
 function initRig(): void {
   const state = loadState();
   const stationsRoot = byId<HTMLElement>("stations-root");
   const profileSelect = byId<HTMLSelectElement>("profile-select");
   const deviceMetaInput = byId<HTMLInputElement>("device-meta");
+  const provOsVersion = byId<HTMLInputElement>("prov-os-version");
+  const provBrowserName = byId<HTMLInputElement>("prov-browser-name");
+  const provBrowserVersion = byId<HTMLInputElement>("prov-browser-version");
+  const provAtName = byId<HTMLInputElement>("prov-at-name");
+  const provAtVersion = byId<HTMLInputElement>("prov-at-version");
+  const provBuildSha = byId<HTMLInputElement>("prov-build-sha");
   const envDetectedEl = byId<HTMLElement>("env-detected");
   const envCapabilitiesEl = byId<HTMLElement>("env-capabilities");
   const saveReportStatusEl = byId<HTMLElement>("save-report-status");
@@ -217,8 +482,10 @@ function initRig(): void {
   const getActiveSession = (): PlatformSession =>
     state.byPlatform[state.activeProfile];
 
-  const hasCloseWatcher =
-    typeof (globalThis as Record<string, unknown>).CloseWatcher === "function";
+  const CloseWatcherCtor = (
+    globalThis as unknown as { CloseWatcher?: CloseWatcherConstructor }
+  ).CloseWatcher;
+  const hasCloseWatcher = typeof CloseWatcherCtor === "function";
   const hasMoveBefore =
     "moveBefore" in Element.prototype &&
     typeof (Element.prototype as unknown as { moveBefore?: unknown })
@@ -231,8 +498,19 @@ function initRig(): void {
   envDetectedEl.textContent = `Auto-detected: ${detected} · Touch points: ${navigator.maxTouchPoints}`;
   envCapabilitiesEl.textContent = `APIs: CloseWatcher=${hasCloseWatcher ? "yes" : "no"} · Popover=${hasPopover ? "yes" : "no"} · moveBefore=${hasMoveBefore ? "yes" : "no"} · ForcedColors=${forcedColors ? "active" : "none"}`;
 
+  function syncSessionInputs(): void {
+    const session = getActiveSession();
+    deviceMetaInput.value = session.deviceMeta;
+    provOsVersion.value = session.provenance.osVersion;
+    provBrowserName.value = session.provenance.browserName;
+    provBrowserVersion.value = session.provenance.browserVersion;
+    provAtName.value = session.provenance.atName;
+    provAtVersion.value = session.provenance.atVersion;
+    provBuildSha.value = session.provenance.buildSha;
+  }
+
   profileSelect.value = state.activeProfile;
-  deviceMetaInput.value = getActiveSession().deviceMeta;
+  syncSessionInputs();
 
   const runtimeSummary = {
     lastCloseChannel: "none",
@@ -268,34 +546,35 @@ function initRig(): void {
 
   function runSelfAudit(): void {
     const snap = auditSnapshot(stationsRoot);
-    const i1 = snap.results.find((r) => r.id === "I1");
-    const i8 = snap.results.find((r) => r.id === "I8");
-    const i9 = snap.results.find((r) => r.id === "I9");
+    const nesting = snap.results.find((r) => r.id === "no-nested-interactive");
+    const hashRule = snap.results.find((r) => r.id === "hash-target-visible");
+    const targetRule = snap.results.find((r) => r.id === "target-size-minimum");
     const hardFails = snap.spacing.hardFailures.length;
     const coarseWarns = snap.spacing.coarseWarnings.length;
     const anyFail = snap.results.some((r) => r.status === "fail");
 
     selfAuditBadge.className = `badge ${anyFail ? "badge-fail" : "badge-pass"}`;
     selfAuditBadge.textContent = anyFail
-      ? `Layer 1a: FAIL (${hardFails} hard I9)`
-      : `Layer 1a: I1 ${i1?.status.toUpperCase() ?? "?"} · I9 ${i9?.status.toUpperCase() ?? "?"} (0 hard)`;
+      ? `Layer 1a: FAIL (${hardFails} hard target-size)`
+      : `Layer 1a: nesting ${nesting?.status.toUpperCase() ?? "?"} · targets ${targetRule?.status.toUpperCase() ?? "?"} (0 hard)`;
 
     const statusList = snap.results
       .map((r) => `${r.id}:${r.status}`)
       .join(", ");
-    selfAuditDetail.textContent = `${snap.kernel.stops.length} stops · ${snap.kernel.regions.length} regions · I9 hard=${hardFails}, coarse=${coarseWarns} · I8=${i8?.status ?? "?"}`;
-    runtimeSummary.auditSummary = `${statusList} (I9 hard=${hardFails}, coarse=${coarseWarns})`;
+    selfAuditDetail.textContent = `${snap.surface.stops.length} stops · ${snap.surface.regions.length} regions · target-size hard=${hardFails}, coarse=${coarseWarns} · hash-target-visible=${hashRule?.status ?? "?"}`;
+    runtimeSummary.auditSummary = `${statusList} (target-size hard=${hardFails}, coarse=${coarseWarns})`;
     refreshMarkdownReport();
   }
 
   function buildStructuredReport(): Record<string, unknown> {
     const session = getActiveSession();
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       profile: state.activeProfile,
       generatedAt: new Date().toISOString(),
       lastUpdatedAt: session.lastUpdatedAt,
       deviceMeta: session.deviceMeta,
+      provenance: { ...session.provenance },
       userAgent: navigator.userAgent,
       capabilities: {
         closeWatcher: hasCloseWatcher,
@@ -315,7 +594,17 @@ function initRig(): void {
     const nowIso = new Date().toISOString();
     const dateStamp = (session.lastUpdatedAt ?? nowIso).slice(0, 10);
     const meta =
-      session.deviceMeta.trim() || "(fill in hardware / OS / browser)";
+      session.deviceMeta.trim() || "(fill in hardware / session notes)";
+    const p = session.provenance;
+    const provenanceSummary = [
+      `OS=\`${p.osVersion.trim() || "unset"}\``,
+      `Browser=\`${p.browserName.trim() || "unset"} ${p.browserVersion.trim() || ""}`.trim() +
+        "`",
+      `AT=\`${p.atName.trim() || "unset"} ${p.atVersion.trim() || ""}`.trim() +
+        "`",
+      `BuildSHA=\`${p.buildSha.trim() || "unset"}\``,
+    ].join(" · ");
+
     const rows = STATION_IDS.map((id) => {
       const rec = session.stations[id];
       const safeNotes =
@@ -330,7 +619,8 @@ function initRig(): void {
     return [
       `### ${state.activeProfile} — ${dateStamp}`,
       "",
-      `- **Device / OS / Browser:** ${meta}`,
+      `- **Hardware / Session Notes:** ${meta}`,
+      `- **Structured Provenance:** ${provenanceSummary}`,
       `- **Session Last Updated (UTC):** \`${session.lastUpdatedAt ?? "unmodified"}\``,
       `- **Export Generated (UTC):** \`${nowIso}\``,
       `- **User-Agent:** \`${navigator.userAgent}\``,
@@ -341,8 +631,6 @@ function initRig(): void {
       "| Station | Verdict | Observed (UTC) | Physical-Device Notes |",
       "| :--- | :--- | :--- | :--- |",
       rows,
-      "",
-      "> _Note: Apple Vision Pro / visionOS remains `[Unverified / Gap — hardware pending]`._",
     ].join("\n");
   }
 
@@ -373,11 +661,11 @@ function initRig(): void {
     logEvent("info", `Re-ran Layer 1a audit: ${runtimeSummary.auditSummary}`);
   });
 
-  // --- Profile & Report Controls ---
+  // --- Profile, Provenance & Report Controls ---
   profileSelect.addEventListener("change", () => {
     state.activeProfile = profileSelect.value as ProfileId;
     saveState(state);
-    deviceMetaInput.value = getActiveSession().deviceMeta;
+    syncSessionInputs();
     renderRecorders();
     refreshMarkdownReport();
     announceGlobal(`Switched to ${state.activeProfile} ledger.`);
@@ -391,6 +679,25 @@ function initRig(): void {
     saveState(state);
     refreshMarkdownReport();
   });
+
+  const wireProvenanceInput = (
+    input: HTMLInputElement,
+    key: keyof RunProvenance,
+  ): void => {
+    input.addEventListener("input", () => {
+      const session = getActiveSession();
+      session.provenance[key] = input.value;
+      session.lastUpdatedAt = new Date().toISOString();
+      saveState(state);
+      refreshMarkdownReport();
+    });
+  };
+  wireProvenanceInput(provOsVersion, "osVersion");
+  wireProvenanceInput(provBrowserName, "browserName");
+  wireProvenanceInput(provBrowserVersion, "browserVersion");
+  wireProvenanceInput(provAtName, "atName");
+  wireProvenanceInput(provAtVersion, "atVersion");
+  wireProvenanceInput(provBuildSha, "buildSha");
 
   async function copyMarkdownReport(): Promise<void> {
     refreshMarkdownReport();
@@ -497,7 +804,8 @@ function initRig(): void {
     );
     if (badge) {
       badge.textContent = verdict;
-      badge.className = `verdict-pill verdict-${verdict}`;
+      const slug = verdict === "N/A" ? "NA" : verdict;
+      badge.className = `verdict-pill verdict-${slug}`;
     }
   }
 
@@ -586,7 +894,7 @@ function initRig(): void {
   byId<HTMLButtonElement>("reset-results-btn").addEventListener("click", () => {
     state.byPlatform[state.activeProfile] = defaultPlatformSession();
     saveState(state);
-    deviceMetaInput.value = "";
+    syncSessionInputs();
     renderRecorders();
     refreshMarkdownReport();
     announceGlobal(
@@ -600,7 +908,7 @@ function initRig(): void {
   // =========================================================================
   const heroCardReplica = byId<HTMLElement>("hero-card-replica");
   const heroFollowBtn = byId<HTMLButtonElement>("hero-follow-btn");
-  const heroWidthSlider = byId<HTMLButtonElement>("hero-width-slider");
+  const heroWidthSlider = byId<HTMLInputElement>("hero-width-slider");
   const heroWidthValue = byId<HTMLElement>("hero-width-value");
   const heroWidthDec = byId<HTMLButtonElement>("hero-width-dec");
   const heroWidthInc = byId<HTMLButtonElement>("hero-width-inc");
@@ -611,7 +919,7 @@ function initRig(): void {
   const heroStatusChannel = byId<HTMLElement>("hero-status-channel");
 
   let heroWidthPx = 520;
-  let heroNotesClosingHandled = false;
+  let heroCloseReason = "native-close";
 
   heroFollowBtn.addEventListener("click", () => {
     const nextPressed = heroFollowBtn.getAttribute("aria-pressed") !== "true";
@@ -624,92 +932,58 @@ function initRig(): void {
 
   const applyHeroWidth = (next: number, source: string): void => {
     heroWidthPx = Math.max(280, Math.min(640, Math.round(next)));
+    heroWidthSlider.value = String(heroWidthPx);
     heroCardReplica.style.maxWidth = `${heroWidthPx}px`;
     heroWidthValue.textContent = `${heroWidthPx} px`;
     heroStatusChannel.textContent = `Card width set to ${heroWidthPx} pixels (${source}).`;
     logEvent("info", `T-HERO-SMOKE Width (${source}) -> ${heroWidthPx}px`);
   };
 
-  const heroAdjust = installAdjust(heroWidthSlider, {
-    min: 280,
-    max: 640,
-    step: 20,
-    coarseStep: 60,
-    label: "Investigation card width",
-    getValue: () => heroWidthPx,
-    formatValueText: (val) => `${val} pixels`,
-    onChange: (next, source) => {
-      applyHeroWidth(next, source);
-    },
+  heroWidthSlider.addEventListener("input", () => {
+    applyHeroWidth(Number(heroWidthSlider.value), "range");
   });
-
   heroWidthDec.addEventListener("click", () => {
     applyHeroWidth(heroWidthPx - 20, "button");
-    heroAdjust.refresh();
   });
   heroWidthInc.addEventListener("click", () => {
     applyHeroWidth(heroWidthPx + 20, "button");
-    heroAdjust.refresh();
   });
 
-  const closeHeroNotes = (reason: string): void => {
-    if (!heroNotesDialog.open) return;
-    heroNotesClosingHandled = true;
-    heroNotesDialog.close(reason);
-    const returnFocus = createReturnPolicy([
-      { kind: "invokerIfConnected", element: heroOpenNotesBtn },
-      { kind: "element", element: heroFollowBtn },
-    ]);
-    const landed = returnFocus();
-    const noteLen = heroNotesTextarea.value.trim().length;
-    heroStatusChannel.textContent = `Closed Notes (${reason}); ${noteLen} chars kept. Focus on ${describeElement(landed)}.`;
-    logEvent(
-      "close",
-      `T-HERO-SMOKE Notes closed via ${reason} -> ${describeElement(landed)}`,
-    );
-  };
-
   heroOpenNotesBtn.addEventListener("click", () => {
-    heroNotesClosingHandled = false;
+    heroCloseReason = "native-close";
     heroNotesDialog.showModal();
-    heroNotesTextarea.focus({ preventScroll: true });
     logEvent(
       "close",
       "T-HERO-SMOKE opened Notes <dialog> with autofocused <textarea>",
     );
   });
 
-  heroNotesCloseBtn.addEventListener("click", () => closeHeroNotes("button"));
+  heroNotesCloseBtn.addEventListener("click", () => {
+    heroCloseReason = "button";
+    heroNotesDialog.close("button");
+  });
 
-  watchCloseRequest(
-    heroNotesDialog,
-    (reason) => {
-      closeHeroNotes(reason);
-    },
-    {
-      useCloseWatcher: false,
-      listenEscapeFallback: false,
-      isOpen: () => heroNotesDialog.open,
-    },
-  );
+  heroNotesDialog.addEventListener("cancel", () => {
+    heroCloseReason = "native-cancel";
+  });
 
   heroNotesDialog.addEventListener("close", () => {
-    if (!heroNotesClosingHandled) {
-      const returnFocus = createReturnPolicy([
-        { kind: "invokerIfConnected", element: heroOpenNotesBtn },
-        { kind: "element", element: heroFollowBtn },
-      ]);
-      const landed = returnFocus();
-      logEvent(
-        "close",
-        `T-HERO-SMOKE Notes native-close -> ${describeElement(landed)}`,
-      );
-    }
-    heroNotesClosingHandled = false;
+    const landed = recoverFocusAfterClose(
+      heroOpenNotesBtn,
+      heroFollowBtn,
+      heroNotesDialog,
+    );
+    const noteLen = heroNotesTextarea.value.trim().length;
+    heroStatusChannel.textContent = `Closed Notes (${heroCloseReason}); ${noteLen} chars kept. Focus on ${describeElement(landed ?? document.activeElement)}.`;
+    logEvent(
+      "close",
+      `T-HERO-SMOKE Notes closed via ${heroCloseReason} -> ${describeElement(landed ?? document.activeElement)}`,
+    );
+    heroCloseReason = "native-close";
   });
 
   // =========================================================================
-  // STATION 1: T-AT-STATUS (Choose roving tabs + installReorder + installAdjust)
+  // STATION 1: T-AT-STATUS (Roving tabs + native Reorder + native Range)
   // =========================================================================
   const voTablist = byId<HTMLElement>("vo-tablist");
   const voTabs = [
@@ -718,7 +992,7 @@ function initRig(): void {
   const voTabpanel = byId<HTMLElement>("vo-tabpanel");
   const voStatus = byId<HTMLElement>("vo-status-channel");
   const voAdjustValue = byId<HTMLElement>("vo-adjust-value");
-  const voAdjustSlider = byId<HTMLButtonElement>("vo-adjust-slider");
+  const voAdjustSlider = byId<HTMLInputElement>("vo-adjust-slider");
   const voAdjustDec = byId<HTMLButtonElement>("vo-adjust-dec");
   const voAdjustInc = byId<HTMLButtonElement>("vo-adjust-inc");
 
@@ -797,8 +1071,8 @@ function initRig(): void {
     }
   });
 
-  installReorder(byId<HTMLElement>("vo-reorder-list"), {
-    onReorder: (ids, announcement) => {
+  wireReorderList(byId<HTMLElement>("vo-reorder-list"), {
+    onAnnounce: (ids, announcement) => {
       scheduleVoStatus(announcement);
       logEvent(
         "info",
@@ -809,37 +1083,26 @@ function initRig(): void {
 
   const applyCadenceMs = (next: number, source: string): void => {
     cadenceMs = Math.max(0, Math.min(500, Math.round(next)));
+    voAdjustSlider.value = String(cadenceMs);
     voAdjustValue.textContent = `${cadenceMs} ms`;
     scheduleVoStatus(
       `Cadence window set to ${cadenceMs} milliseconds (${source}).`,
     );
-    logEvent("info", `T-AT-STATUS Adjust (${source}) -> ${cadenceMs} ms`);
+    logEvent("info", `T-AT-STATUS Range (${source}) -> ${cadenceMs} ms`);
   };
 
-  const voAdjust = installAdjust(voAdjustSlider, {
-    min: 0,
-    max: 500,
-    step: 25,
-    coarseStep: 100,
-    label: "Cadence window",
-    getValue: () => cadenceMs,
-    formatValueText: (val) => `${val} milliseconds`,
-    onChange: (next, source) => {
-      applyCadenceMs(next, source);
-    },
+  voAdjustSlider.addEventListener("input", () => {
+    applyCadenceMs(Number(voAdjustSlider.value), "range");
   });
-
   voAdjustDec.addEventListener("click", () => {
     applyCadenceMs(cadenceMs - 25, "button");
-    voAdjust.refresh();
   });
   voAdjustInc.addEventListener("click", () => {
     applyCadenceMs(cadenceMs + 25, "button");
-    voAdjust.refresh();
   });
 
   // =========================================================================
-  // STATION 2: T-CLOSE-REQ (dialog, textarea dialog, popover, CloseWatcher, broken div)
+  // STATION 2: T-CLOSE-REQ (dialog, textarea dialog, popover, native CloseWatcher, broken div)
   // =========================================================================
   const hideTriggerCheck = byId<HTMLInputElement>("close-hide-trigger");
   const restoreTriggersBtn = byId<HTMLButtonElement>("close-restore-triggers");
@@ -856,7 +1119,6 @@ function initRig(): void {
   const dialogCloseBtn = byId<HTMLButtonElement>("l2-dialog-close-btn");
 
   const textareaDialog = byId<HTMLDialogElement>("l2-textarea-dialog");
-  const dialogTextarea = byId<HTMLTextAreaElement>("l2-dialog-textarea");
   const textareaDialogCloseBtn = byId<HTMLButtonElement>(
     "l2-textarea-dialog-close",
   );
@@ -865,16 +1127,22 @@ function initRig(): void {
   const popoverActionBtn = byId<HTMLButtonElement>("l2-popover-action");
 
   const watcherSheet = byId<HTMLElement>("l2-watcher-sheet");
+  const watcherSupportNote = byId<HTMLElement>("l2-watcher-support-note");
   const watcherInsideBtn = byId<HTMLButtonElement>("l2-watcher-inside-btn");
   const watcherCloseBtn = byId<HTMLButtonElement>("l2-watcher-close-btn");
 
   const brokenModal = byId<HTMLElement>("l2-broken-modal");
   const brokenModalCloseBtn = byId<HTMLButtonElement>("l2-broken-modal-close");
 
+  if (!hasCloseWatcher) {
+    watcherSupportNote.textContent =
+      "CloseWatcher is unsupported in this browser — no synthetic Escape fallback is wired. Use Close Sheet to close.";
+  }
+
   let hiddenTrigger: HTMLButtonElement | null = null;
-  let dialogClosingHandled = false;
-  let textareaDialogClosingHandled = false;
-  let activeSheetWatcher: { dispose(): void } | null = null;
+  let dialogReason = "native-close";
+  let textareaDialogReason = "native-close";
+  let activeCloseWatcher: NativeCloseWatcher | null = null;
 
   function restoreHiddenTriggers(): void {
     if (hiddenTrigger) {
@@ -898,16 +1166,15 @@ function initRig(): void {
     surfaceName: string,
     reason: string,
     invoker: HTMLButtonElement,
-    options: { readonly yieldIfRedirected?: (() => boolean) | undefined } = {},
+    overlay: HTMLElement,
+    options: { readonly yieldIfRedirected?: boolean } = {},
   ): void {
-    const returnFocus = createReturnPolicy(
-      [
-        { kind: "invokerIfConnected", element: invoker },
-        { kind: "element", element: fallbackTargetBtn },
-      ],
+    const landed = recoverFocusAfterClose(
+      invoker,
+      fallbackTargetBtn,
+      overlay,
       options,
     );
-    const landed = returnFocus();
     const activeNow = landed ?? document.activeElement;
     const landedLabel = landed
       ? describeElement(landed)
@@ -938,124 +1205,86 @@ function initRig(): void {
     logEvent("close", "Restored hidden trigger button.");
   });
 
-  // 2a. Native <dialog> (strictly native cancel — listenEscapeFallback: false)
-  function closeNativeDialog(reason: string): void {
-    if (!nativeDialog.open) return;
-    dialogClosingHandled = true;
-    nativeDialog.close(reason);
-    recordCloseAndReturn("dialog", reason, openDialogBtn);
-  }
-
+  // 2a. Native <dialog> (strictly native cancel + close)
   openDialogBtn.addEventListener("click", () => {
-    dialogClosingHandled = false;
+    dialogReason = "native-close";
     maybeHideInvoker(openDialogBtn);
     nativeDialog.showModal();
     dialogInsideBtn.focus({ preventScroll: true });
     logEvent("close", "Opened native <dialog> via showModal()");
   });
 
-  dialogCloseBtn.addEventListener("click", () => closeNativeDialog("button"));
+  dialogCloseBtn.addEventListener("click", () => {
+    dialogReason = "button";
+    nativeDialog.close("button");
+  });
 
-  watchCloseRequest(
-    nativeDialog,
-    (reason) => {
-      closeNativeDialog(reason);
-    },
-    {
-      useCloseWatcher: false,
-      listenEscapeFallback: false,
-      isOpen: () => nativeDialog.open,
-    },
-  );
+  nativeDialog.addEventListener("cancel", () => {
+    dialogReason = "native-cancel";
+  });
 
   nativeDialog.addEventListener("close", () => {
-    if (!dialogClosingHandled) {
-      recordCloseAndReturn("dialog", "native-close", openDialogBtn);
-    }
-    dialogClosingHandled = false;
+    recordCloseAndReturn("dialog", dialogReason, openDialogBtn, nativeDialog);
+    dialogReason = "native-close";
   });
 
   // 2a-bis. Native <dialog> with autofocused <textarea> (OSK-first dismiss)
-  function closeTextareaDialog(reason: string): void {
-    if (!textareaDialog.open) return;
-    textareaDialogClosingHandled = true;
-    textareaDialog.close(reason);
-    recordCloseAndReturn("textarea-dialog", reason, openTextareaDialogBtn);
-  }
-
   openTextareaDialogBtn.addEventListener("click", () => {
-    textareaDialogClosingHandled = false;
+    textareaDialogReason = "native-close";
     maybeHideInvoker(openTextareaDialogBtn);
     textareaDialog.showModal();
-    dialogTextarea.focus({ preventScroll: true });
     logEvent("close", "Opened <dialog> with autofocused <textarea>");
   });
 
-  textareaDialogCloseBtn.addEventListener("click", () =>
-    closeTextareaDialog("button"),
-  );
-
-  watchCloseRequest(
-    textareaDialog,
-    (reason) => {
-      closeTextareaDialog(reason);
-    },
-    {
-      useCloseWatcher: false,
-      listenEscapeFallback: false,
-      isOpen: () => textareaDialog.open,
-    },
-  );
-
-  textareaDialog.addEventListener("close", () => {
-    if (!textareaDialogClosingHandled) {
-      recordCloseAndReturn(
-        "textarea-dialog",
-        "native-close",
-        openTextareaDialogBtn,
-      );
-    }
-    textareaDialogClosingHandled = false;
+  textareaDialogCloseBtn.addEventListener("click", () => {
+    textareaDialogReason = "button";
+    textareaDialog.close("button");
   });
 
-  // 2b. Native [popover="auto"] (avoid stealing focus on light-dismiss clicks to other controls!)
+  textareaDialog.addEventListener("cancel", () => {
+    textareaDialogReason = "native-cancel";
+  });
+
+  textareaDialog.addEventListener("close", () => {
+    recordCloseAndReturn(
+      "textarea-dialog",
+      textareaDialogReason,
+      openTextareaDialogBtn,
+      textareaDialog,
+    );
+    textareaDialogReason = "native-close";
+  });
+
+  // 2b. Native [popover="auto"] (avoid stealing focus on light-dismiss clicks to other controls)
   nativePopover.addEventListener("toggle", (ev) => {
     const tEv = ev as ToggleEvent;
     if (tEv.newState === "open") {
       maybeHideInvoker(openPopoverBtn);
       popoverActionBtn.focus({ preventScroll: true });
       logEvent("close", 'Opened native [popover="auto"]');
+    } else if (tEv.newState === "closed") {
+      recordCloseAndReturn(
+        "popover",
+        "native-toggle",
+        openPopoverBtn,
+        nativePopover,
+        { yieldIfRedirected: true },
+      );
     }
   });
 
-  watchCloseRequest(
-    nativePopover,
-    (reason) => {
-      recordCloseAndReturn("popover", reason, openPopoverBtn, {
-        yieldIfRedirected: () => {
-          const active = document.activeElement;
-          return (
-            active !== null &&
-            active !== document.body &&
-            active !== document.documentElement &&
-            !nativePopover.contains(active)
-          );
-        },
-      });
-    },
-    {
-      useCloseWatcher: false,
-      listenEscapeFallback: false,
-    },
-  );
-
-  // 2c. Host-managed CloseWatcher surface (install on open, dispose on close)
+  // 2c. Native CloseWatcher surface ONLY (zero Escape keydown fallback — honest support reporting)
   function closeWatcherSheet(reason: string): void {
     if (watcherSheet.hidden) return;
-    activeSheetWatcher?.dispose();
-    activeSheetWatcher = null;
+    activeCloseWatcher?.destroy();
+    activeCloseWatcher = null;
     watcherSheet.hidden = true;
-    recordCloseAndReturn("CloseWatcherSheet", reason, openWatcherBtn);
+    recordCloseAndReturn(
+      "CloseWatcherSheet",
+      reason,
+      openWatcherBtn,
+      watcherSheet,
+    );
   }
 
   openWatcherBtn.addEventListener("click", () => {
@@ -1063,20 +1292,26 @@ function initRig(): void {
     maybeHideInvoker(openWatcherBtn);
     watcherSheet.hidden = false;
     watcherInsideBtn.focus({ preventScroll: true });
-    activeSheetWatcher?.dispose();
-    activeSheetWatcher = watchCloseRequest(
-      watcherSheet,
-      (reason) => closeWatcherSheet(reason),
-      {
-        useCloseWatcher: true,
-        listenEscapeFallback: true,
-        isOpen: () => !watcherSheet.hidden,
-      },
-    );
-    logEvent(
-      "close",
-      `Opened CloseWatcher Sheet (native CloseWatcher=${hasCloseWatcher})`,
-    );
+    activeCloseWatcher?.destroy();
+    activeCloseWatcher = null;
+    if (hasCloseWatcher && CloseWatcherCtor) {
+      const watcher = new CloseWatcherCtor();
+      watcher.addEventListener(
+        "close",
+        () => closeWatcherSheet("closewatcher"),
+        { once: true },
+      );
+      activeCloseWatcher = watcher;
+      logEvent(
+        "close",
+        "Opened CloseWatcher Sheet (native CloseWatcher active)",
+      );
+    } else {
+      logEvent(
+        "close",
+        "Opened CloseWatcher Sheet — CloseWatcher unsupported in this browser (no Escape fallback)",
+      );
+    }
   });
 
   watcherCloseBtn.addEventListener("click", () => closeWatcherSheet("button"));
@@ -1085,7 +1320,12 @@ function initRig(): void {
   function closeBrokenModal(reason: string): void {
     if (brokenModal.hidden) return;
     brokenModal.hidden = true;
-    recordCloseAndReturn("BrokenDivModal", reason, openBrokenModalBtn);
+    recordCloseAndReturn(
+      "BrokenDivModal",
+      reason,
+      openBrokenModalBtn,
+      brokenModal,
+    );
   }
 
   openBrokenModalBtn.addEventListener("click", () => {
@@ -1199,7 +1439,6 @@ function initRig(): void {
       "[data-sp-pick]",
     );
     if (!pick) return;
-    // Sync aria-selected off inline tabs so old inline tab does not stay selected
     for (let i = 0; i < spatialTabs.length; i++) {
       const t = spatialTabs[i]!;
       t.setAttribute("aria-selected", "false");
@@ -1221,7 +1460,7 @@ function initRig(): void {
   });
 
   // =========================================================================
-  // STATION 4: T-IME-COMPOSE (Live composition + watchCloseRequest + k / / shortcut)
+  // STATION 4: T-IME-COMPOSE (Live composition + isComposing/229 guard)
   // =========================================================================
   const imeScopeBox = byId<HTMLElement>("ime-scope-box");
   const imeToggleBannerBtn = byId<HTMLButtonElement>("ime-toggle-banner");
@@ -1291,27 +1530,8 @@ function initRig(): void {
     logEvent("ime", "Closed IME banner via button.");
   });
 
-  // Dogfood real watchCloseRequest on the IME banner (exact e.isComposing || e.keyCode === 229 guard)
-  watchCloseRequest(
-    imeBanner,
-    (reason) => {
-      imeBanner.hidden = true;
-      runtimeSummary.imeFired++;
-      imeShortcutFeedback.textContent = `Shortcut fired: Escape dismissed banner (${reason})`;
-      renderImeStats();
-      logEvent("ime", `IME banner dismissed while idle (${reason}).`);
-      refreshMarkdownReport();
-    },
-    {
-      useCloseWatcher: false,
-      listenEscapeFallback: true,
-      isOpen: () => !imeBanner.hidden,
-    },
-  );
-
   imeScopeBox.addEventListener("keydown", (e) => {
-    // Align strictly with watchCloseRequest's exact e.isComposing || e.keyCode === 229 check
-    const shimGuarded = Boolean(e.isComposing || e.keyCode === 229);
+    const guarded = Boolean(e.isComposing || e.keyCode === 229);
     imeLastKeyEl.textContent = `key="${e.key}" · isComposing=${e.isComposing} · keyCode=${e.keyCode}`;
 
     const isShortcutKey = e.key === "k" || e.key === "/";
@@ -1325,7 +1545,7 @@ function initRig(): void {
 
     if (!isGuardedKey) return;
 
-    if (shimGuarded) {
+    if (guarded) {
       runtimeSummary.imeBlocked++;
       imeShortcutFeedback.textContent = `Blocked "${e.key}" during IME composition`;
       renderImeStats();
@@ -1340,8 +1560,20 @@ function initRig(): void {
     if (imeActive) {
       logEvent(
         "ime",
-        `Note: compositionstart active but keydown "${e.key}" had isComposing=false, keyCode=${e.keyCode} (not guarded by shim)`,
+        `Note: compositionstart active but keydown "${e.key}" had isComposing=false, keyCode=${e.keyCode}`,
       );
+    }
+
+    if (e.key === "Escape" && !imeBanner.hidden) {
+      e.preventDefault();
+      imeBanner.hidden = true;
+      runtimeSummary.imeFired++;
+      imeShortcutFeedback.textContent =
+        "Shortcut fired: Escape dismissed banner (idle)";
+      renderImeStats();
+      logEvent("ime", "IME banner dismissed while idle (Escape).");
+      refreshMarkdownReport();
+      return;
     }
 
     if (isShortcutKey) {
@@ -1394,7 +1626,7 @@ function initRig(): void {
         <div class="reorder-item" role="listitem" data-reorder-item data-reorder-id="s1" data-reorder-label="Step 1">
           <span class="reorder-title">Step 1</span>
           <div class="reorder-actions">
-            <button type="button" class="btn btn-secondary" data-reorder-up aria-label="Move Step 1 up">Up</button>
+            <button type="button" class="btn btn-secondary" data-reorder-up aria-disabled="true" aria-label="Move Step 1 up">Up</button>
             <button type="button" class="btn btn-secondary" data-reorder-down aria-label="Move Step 1 down">Down</button>
           </div>
         </div>
@@ -1402,13 +1634,12 @@ function initRig(): void {
           <span class="reorder-title">Step 2</span>
           <div class="reorder-actions">
             <button type="button" class="btn btn-secondary" data-reorder-up aria-label="Move Step 2 up">Up</button>
-            <button type="button" class="btn btn-secondary" data-reorder-down aria-label="Move Step 2 down">Down</button>
+            <button type="button" class="btn btn-secondary" data-reorder-down aria-disabled="true" aria-label="Move Step 2 down">Down</button>
           </div>
         </div>
       </div>
     `;
 
-    // Matched controls across both modes so ONLY semantic region grouping differs
     if (mode === "semantic") {
       switchHost.innerHTML = `
         <nav class="switch-group" aria-label="Switch filter controls">
@@ -1455,10 +1686,9 @@ function initRig(): void {
 
     const swList = switchHost.querySelector<HTMLElement>("#sw-reorder-list");
     if (swList) {
-      switchReorderHandle = installReorder(swList, {
+      switchReorderHandle = wireReorderList(swList, {
         statusEl: switchStatusEl,
-        preserveBoundaryFocus: true,
-        onReorder: (_ids, announcement) => {
+        onAnnounce: (_ids, announcement) => {
           const active = document.activeElement;
           logEvent(
             "info",

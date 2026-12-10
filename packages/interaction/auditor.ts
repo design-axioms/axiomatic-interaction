@@ -1,11 +1,17 @@
 /**
- * Pillar 3 Non-Invasive Tier 1 Inverse Observer & I1-I10 Auditor.
- * Reads DOM, computed CSS, stylesheets, and bounding rects ONLY — never mutates DOM/ARIA/tabindex.
+ * Non-invasive Web-Native Interaction Auditor.
+ * Reads DOM, computed CSS, stylesheets (including `adoptedStyleSheets`), and
+ * bounding rects ONLY — never mutates DOM/ARIA/tabindex.
  *
  * Epistemic split:
- * - Layer 1a (`auditSnapshot(root)`): pure single-frame structural & geometric checks; never claims PASS on unprobed runtime behavior.
- * - Layer 1b (`auditSnapshot(root, observed)`): incorporates observed behavioral evidence from Playwright `--probe` or live runtime listeners.
+ * - Static snapshot (`auditSnapshot(root)`): structural & geometric checks only;
+ *   behavioral rules always report `"not-probed"` unless observed runtime
+ *   evidence is supplied.
+ * - Live behavioral audit (`audit(page, { probe: true })` via `@design-axioms/interaction`):
+ *   drives real Playwright probes and passes observed evidence into `auditSnapshot`.
  */
+
+import { computeAccessibleName, getRole } from "dom-accessibility-api";
 
 export const INTERACTIVE_SELECTOR = [
   "a[href]",
@@ -89,6 +95,91 @@ const RESIZE_CURSORS = new Set([
 ]);
 
 export type AuditStatus = "pass" | "warn" | "fail" | "not-probed";
+export type AuditCategory =
+  "normative-spec" | "axiomatic-policy" | "model-advisory";
+export type AuditScope = "static" | "behavioral";
+
+export type AuditRuleId =
+  | "no-nested-interactive"
+  | "semantic-controls-and-toggles"
+  | "native-close-request"
+  | "explore-without-commit"
+  | "state-survives-resize"
+  | "focus-survives-close"
+  | "pointer-drag-parity"
+  | "hash-target-visible"
+  | "target-size-minimum"
+  | "read-only-audit";
+
+export interface AuditRuleMeta {
+  readonly id: AuditRuleId;
+  readonly title: string;
+  readonly category: AuditCategory;
+  readonly scope: AuditScope;
+}
+
+export const AUDIT_RULES: readonly AuditRuleMeta[] = [
+  {
+    id: "no-nested-interactive",
+    title: "No nested interactive controls",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "semantic-controls-and-toggles",
+    title: "Semantic controls and stable toggles",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "native-close-request",
+    title: "Native CloseRequest dismissal",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+  },
+  {
+    id: "explore-without-commit",
+    title: "Focus exploration does not commit via script",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+  },
+  {
+    id: "state-survives-resize",
+    title: "Controls and state survive viewport resize",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+  },
+  {
+    id: "focus-survives-close",
+    title: "Modal containment and focus recovery",
+    category: "normative-spec",
+    scope: "behavioral",
+  },
+  {
+    id: "pointer-drag-parity",
+    title: "Pointer, drag, and hover parity (static)",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "hash-target-visible",
+    title: "Hash destination reachability and visible arrival",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "target-size-minimum",
+    title: "Non-overlapping targets and WCAG 2.5.8 spacing",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "read-only-audit",
+    title: "Audit leaves inspected DOM untouched",
+    category: "axiomatic-policy",
+    scope: "static",
+  },
+] as const;
 
 export interface BoxRect {
   readonly left: number;
@@ -110,8 +201,30 @@ export interface RecoveredStop {
   readonly tabindex: string | null;
   readonly sequentiallyFocusable: boolean;
   readonly disabled: boolean;
+  readonly nativelyDisabled: boolean;
+  readonly ariaDisabled: boolean;
   readonly pressed: string | null;
   readonly selected: string | null;
+  readonly checked: string | null;
+  readonly current: string | null;
+  readonly nonSemantic: boolean;
+  readonly nonSemanticReason: string | null;
+  readonly rect: BoxRect;
+}
+
+export interface SerializedStop {
+  readonly id: string | null;
+  readonly tag: string;
+  readonly role: string;
+  readonly accName: string;
+  readonly tabindex: string | null;
+  readonly sequentiallyFocusable: boolean;
+  readonly disabled: boolean;
+  readonly nativelyDisabled: boolean;
+  readonly ariaDisabled: boolean;
+  readonly pressed: string | null;
+  readonly selected: string | null;
+  readonly checked: string | null;
   readonly current: string | null;
   readonly nonSemantic: boolean;
   readonly nonSemanticReason: string | null;
@@ -132,6 +245,15 @@ export interface RecoveredOverlay {
     | "custom-non-native";
 }
 
+export interface SerializedOverlay {
+  readonly id: string | null;
+  readonly tag: string;
+  readonly open: boolean;
+  readonly modal: boolean;
+  readonly contained: boolean;
+  readonly closeChannel: RecoveredOverlay["closeChannel"];
+}
+
 export interface RecoveredRegion {
   readonly el: HTMLElement;
   readonly role: string;
@@ -144,7 +266,13 @@ export interface RecoveredRegion {
   };
 }
 
-export interface Tier1Kernel {
+export interface SerializedRegion {
+  readonly role: string;
+  readonly name: string;
+  readonly rect: RecoveredRegion["rect"];
+}
+
+export interface AuditSurface {
   readonly stops: RecoveredStop[];
   readonly overlays: RecoveredOverlay[];
   readonly regions: RecoveredRegion[];
@@ -153,6 +281,7 @@ export interface Tier1Kernel {
 
 export interface SpacingIssue {
   readonly tier: "hard-fail" | "coarse-warn";
+  readonly category: "normative-spec" | "model-advisory";
   readonly type:
     | "overlap"
     | "wcag-258"
@@ -160,6 +289,14 @@ export interface SpacingIssue {
     | "crowded-pair"
     | "tight-attachment";
   readonly el: HTMLElement;
+  readonly label: string;
+  readonly detail: string;
+}
+
+export interface SerializedSpacingIssue {
+  readonly tier: SpacingIssue["tier"];
+  readonly category: SpacingIssue["category"];
+  readonly type: SpacingIssue["type"];
   readonly label: string;
   readonly detail: string;
 }
@@ -176,7 +313,15 @@ export interface HashDestinationAudit {
   readonly malformedFragments: string[];
   readonly missingTargets: string[];
   readonly nonFocusableTargets: string[];
-  readonly missingFocusStyle: string[];
+  /** Targets lacking any visible :target, :target:focus, :focus-visible, or :focus rule. */
+  readonly missingArrivalStyle: string[];
+  /**
+   * Advisory: tabindex="-1" targets whose only visible indicator is :focus-visible
+   * (without :target or :focus), which Chromium/Firefox may suppress on mouse hash jumps.
+   */
+  readonly focusVisibleOnlyAdvisories: string[];
+  /** Advisory (WCAG 2.4.11): targets without scroll-margin-block-start under a fixed/sticky header. */
+  readonly missingScrollMargin: string[];
   readonly unverifiedDueToCors?: boolean;
 }
 
@@ -191,22 +336,14 @@ export interface SwitchScanStats {
 }
 
 export interface AuditResultItem {
-  readonly id: string;
+  readonly id: AuditRuleId;
   readonly title: string;
+  readonly category: AuditCategory;
+  readonly scope: AuditScope;
   status: AuditStatus;
   detail: string;
 }
 
-export interface StaticIRDiagnostic {
-  readonly invariant: string;
-  readonly severity: "fail" | "warn";
-  readonly message: string;
-}
-
-/**
- * Purely observed behavioral runtime evidence (collected by Layer 1b Playwright probes
- * or an interactive harness). Static snapshots leave all fields unset.
- */
 export interface ObservedRuntimeEvidence {
   readonly labelSwapInvokes?: readonly string[] | undefined;
   readonly closeRequestFailed?: boolean | undefined;
@@ -218,6 +355,37 @@ export interface ObservedRuntimeEvidence {
   readonly focusDroppedToBody?: boolean | undefined;
   readonly focusReturnVerified?: boolean | undefined;
   readonly observerMutatedDom?: boolean | undefined;
+}
+
+export interface AuditSnapshotResult {
+  readonly surface: AuditSurface;
+  readonly results: AuditResultItem[];
+  readonly spacing: TargetSeparationResult;
+  readonly hashAudit: HashDestinationAudit;
+  readonly switchStats: SwitchScanStats;
+}
+
+export interface SerializedAuditSnapshot {
+  readonly passed: boolean;
+  readonly domUnchanged: boolean | null;
+  readonly counts: {
+    readonly stops: number;
+    readonly nonSemanticStops: number;
+    readonly overlays: number;
+    readonly regions: number;
+    readonly pass: number;
+    readonly warn: number;
+    readonly fail: number;
+    readonly notProbed: number;
+  };
+  readonly results: AuditResultItem[];
+  readonly hardFailures: SerializedSpacingIssue[];
+  readonly coarseWarnings: SerializedSpacingIssue[];
+  readonly hashAudit: HashDestinationAudit;
+  readonly switchStats: SwitchScanStats;
+  readonly stops: SerializedStop[];
+  readonly overlays: SerializedOverlay[];
+  readonly regions: SerializedRegion[];
 }
 
 function parseTabIndex(attr: string | null): number | null {
@@ -261,13 +429,9 @@ function isInsideDisabledFieldset(el: Element): boolean {
   return false;
 }
 
-export function isElementDisabled(el: Element): boolean {
-  if (
-    el.hasAttribute("disabled") ||
-    el.getAttribute("aria-disabled") === "true"
-  ) {
-    return true;
-  }
+/** True when HTML natively disables the control (removed from focus order). */
+export function isNativelyDisabled(el: Element): boolean {
+  if (el.hasAttribute("disabled")) return true;
   if (
     isFormControlTag(el.tagName.toLowerCase()) &&
     isInsideDisabledFieldset(el)
@@ -275,6 +439,16 @@ export function isElementDisabled(el: Element): boolean {
     return true;
   }
   return false;
+}
+
+/** True when ARIA marks the control unavailable while keeping it focusable. */
+export function isAriaDisabled(el: Element): boolean {
+  return el.getAttribute("aria-disabled") === "true";
+}
+
+/** True when either natively disabled or `aria-disabled="true"`. */
+export function isElementDisabled(el: Element): boolean {
+  return isNativelyDisabled(el) || isAriaDisabled(el);
 }
 
 export function isElementVisible(
@@ -299,423 +473,55 @@ export function isElementVisible(
   return rect.width > 0 && rect.height > 0;
 }
 
-const KNOWN_ROLES = new Set([
-  ...INTERACTIVE_ROLES,
-  ...CONTAINER_NON_INTERACTIVE_ROLES,
-  "alert",
-  "generic",
-  "group",
-  "heading",
-  "img",
-  "list",
-  "listbox",
-  "listitem",
-  "menu",
-  "menubar",
-  "none",
-  "presentation",
-  "status",
-  "tablist",
-  "toolbar",
-  "tooltip",
-  "tree",
-]);
-
 export function getEffectiveRole(el: Element): string {
-  const explicit = el.getAttribute("role");
-  if (explicit) {
-    const tokens = explicit.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const recognized = tokens.find((t) => KNOWN_ROLES.has(t));
-    if (recognized) return recognized;
-    if (tokens[0]) return tokens[0];
+  try {
+    const mapped = getRole(el);
+    if (mapped) return mapped;
+  } catch {
+    // Fall back for synthetic nodes
   }
+  // HTML-AAM maps generic [popover] containers to minimum role "group".
+  if (el.hasAttribute("popover")) return "group";
   const tag = el.tagName.toLowerCase();
-  if (tag === "a" && el.hasAttribute("href")) return "link";
-  if (tag === "button") return "button";
   if (tag === "summary") return "button";
-  if (tag === "select") {
-    const sizeAttr = el.getAttribute("size");
-    const size = sizeAttr ? Number.parseInt(sizeAttr, 10) : 1;
-    if (el.hasAttribute("multiple") || (Number.isFinite(size) && size > 1)) {
-      return "listbox";
-    }
-    return "combobox";
-  }
-  if (tag === "textarea") return "textbox";
-  if (tag === "input") {
-    const t = (el.getAttribute("type") || "text").toLowerCase();
-    if (t === "checkbox") return "checkbox";
-    if (t === "radio") return "radio";
-    if (t === "range") return "slider";
-    if (t === "number") return "spinbutton";
-    if (t === "search") return "searchbox";
-    if (t === "button" || t === "submit" || t === "reset" || t === "image") {
-      return "button";
-    }
-    return "textbox";
-  }
   if (tag === "dialog") return "dialog";
-  if (tag === "nav") return "navigation";
-  if (tag === "article") return "article";
-  if (
-    tag === "section" &&
-    (el.hasAttribute("aria-labelledby") || el.hasAttribute("aria-label"))
-  ) {
-    return "region";
-  }
   return "generic";
 }
 
-const SKIP_CONTENT_TAGS = new Set([
-  "script",
-  "style",
-  "template",
-  "noscript",
-  "option",
-]);
-
-const BLOCK_OR_BREAK_TAGS = new Set([
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "br",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "fieldset",
-  "figcaption",
-  "figure",
-  "footer",
-  "form",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "header",
-  "hr",
-  "li",
-  "main",
-  "nav",
-  "ol",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "table",
-  "td",
-  "th",
-  "tr",
-  "ul",
-]);
-
-const LABELABLE_TAGS = new Set([
-  "button",
-  "input",
-  "meter",
-  "output",
-  "progress",
-  "select",
-  "textarea",
-]);
-
-function normalizeWhitespace(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
-function isHiddenForAccName(el: Element, allowHiddenRoot: boolean): boolean {
-  if (allowHiddenRoot) return false;
-  if (el.getAttribute("aria-hidden") === "true") return true;
-  if (el.hasAttribute("hidden")) return true;
-  const view = el.ownerDocument?.defaultView;
-  if (view) {
-    try {
-      const style = view.getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden") {
-        return true;
-      }
-    } catch {
-      // Ignore computedStyle errors on detached/non-styled nodes
-    }
-  }
-  return false;
-}
-
-function isExplicitlyHiddenDescendant(el: Element): boolean {
-  if (el.getAttribute("aria-hidden") === "true") return true;
-  if (el.hasAttribute("hidden")) return true;
-  if ("style" in el) {
-    const inlineStyle = (el as HTMLElement).style;
-    if (inlineStyle.display === "none" || inlineStyle.visibility === "hidden") {
-      return true;
-    }
-  }
-  return false;
-}
-
-function getAssociatedLabels(el: Element): Element[] {
-  const tag = el.tagName.toLowerCase();
-  if (!LABELABLE_TAGS.has(tag)) return [];
-  if (
-    tag === "input" &&
-    (el.getAttribute("type") || "").toLowerCase() === "hidden"
-  ) {
-    return [];
-  }
-  const doc = el.ownerDocument;
-  const seen = new Set<Element>();
-  const labels: Element[] = [];
-
-  if (el.id) {
-    for (const lbl of doc.querySelectorAll("label[for]")) {
-      if (lbl.getAttribute("for") === el.id && !seen.has(lbl)) {
-        seen.add(lbl);
-        labels.push(lbl);
-      }
-    }
-  }
-
-  const wrappingLabel = el.closest("label");
-  if (wrappingLabel && !seen.has(wrappingLabel)) {
-    const forAttr = wrappingLabel.getAttribute("for");
-    if (!forAttr || forAttr === el.id) {
-      seen.add(wrappingLabel);
-      labels.push(wrappingLabel);
-    }
-  }
-
-  // Sort in document order
-  if (labels.length > 1) {
-    labels.sort((a, b) => {
-      const pos = a.compareDocumentPosition(b);
-      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
-      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
-      return 0;
-    });
-  }
-  return labels;
-}
-
-function computeContentName(
-  el: Element,
-  visited: Set<Element>,
-  inLabelledBy: boolean,
-  inHiddenTree: boolean,
-  excludeControl: Element | null = null,
-): string {
-  const chunks: string[] = [];
-  for (const child of el.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      chunks.push(child.nodeValue ?? "");
-      continue;
-    }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue;
-    const childEl = child as Element;
-    if (childEl === excludeControl) continue;
-    const childTag = childEl.tagName.toLowerCase();
-    if (SKIP_CONTENT_TAGS.has(childTag)) continue;
-    if (
-      excludeControl &&
-      (childTag === "select" || childTag === "input" || childTag === "textarea")
-    ) {
-      continue;
-    }
-    if (
-      inHiddenTree
-        ? isExplicitlyHiddenDescendant(childEl)
-        : isHiddenForAccName(childEl, false)
-    ) {
-      continue;
-    }
-    if (visited.has(childEl)) continue;
-
-    if (childTag === "br") {
-      chunks.push(" ");
-      continue;
-    }
-
-    const childName = computeAccNameInternal(
-      childEl,
-      visited,
-      inLabelledBy,
-      inHiddenTree,
-      true,
-    );
-    if (!childName) continue;
-
-    const needsSpacePadding =
-      BLOCK_OR_BREAK_TAGS.has(childTag) ||
-      childTag === "img" ||
-      childTag === "svg" ||
-      childTag === "input" ||
-      childEl.hasAttribute("aria-label") ||
-      (!inLabelledBy && childEl.hasAttribute("aria-labelledby"));
-
-    if (needsSpacePadding) {
-      chunks.push(` ${childName} `);
-    } else {
-      chunks.push(childName);
-    }
-  }
-  return normalizeWhitespace(chunks.join(""));
-}
-
-function computeAccNameInternal(
-  el: Element,
-  visited: Set<Element>,
-  inLabelledBy: boolean,
-  inHiddenTree: boolean,
-  asEmbeddedChild: boolean,
-): string {
-  if (visited.has(el)) return "";
-  visited.add(el);
-
-  try {
-    const doc = el.ownerDocument;
-    const tag = el.tagName.toLowerCase();
-
-    // AccName 1.1 step 2B: aria-labelledby takes precedence over aria-label (non-recursive)
-    if (!inLabelledBy) {
-      const labelledBy = el.getAttribute("aria-labelledby");
-      if (labelledBy) {
-        const parts: string[] = [];
-        for (const id of labelledBy.trim().split(/\s+/).filter(Boolean)) {
-          const ref = doc.getElementById(id);
-          if (!ref) continue;
-          const refHidden = isHiddenForAccName(ref, false);
-          const refVisited = new Set(visited);
-          const text = computeAccNameInternal(
-            ref,
-            refVisited,
-            true,
-            inHiddenTree || refHidden,
-            false,
-          );
-          if (text) parts.push(text);
-        }
-        const combined = normalizeWhitespace(parts.join(" "));
-        if (combined) return combined;
-      }
-    }
-
-    // AccName 1.1 step 2C: aria-label
-    const ariaLabel = el.getAttribute("aria-label");
-    if (ariaLabel !== null) {
-      const trimmed = normalizeWhitespace(ariaLabel);
-      if (trimmed) return trimmed;
-    }
-
-    // AccName 1.1 step 2D: Native host-language text alternatives & labels
-    if (tag === "img" || tag === "area") {
-      const alt = el.getAttribute("alt");
-      if (alt !== null) return normalizeWhitespace(alt);
-      const title = el.getAttribute("title");
-      return title ? normalizeWhitespace(title) : "";
-    }
-
-    if (tag === "svg") {
-      for (const child of el.children) {
-        if (child.tagName.toLowerCase() === "title") {
-          const t = normalizeWhitespace(child.textContent ?? "");
-          if (t) return t;
-        }
-      }
-      const title = el.getAttribute("title");
-      return title ? normalizeWhitespace(title) : "";
-    }
-
-    if (tag === "input") {
-      const inputType = (el.getAttribute("type") || "text").toLowerCase();
-      if (
-        inputType === "button" ||
-        inputType === "submit" ||
-        inputType === "reset"
-      ) {
-        const val = el.getAttribute("value");
-        if (val !== null) {
-          const trimmed = normalizeWhitespace(val);
-          if (trimmed) return trimmed;
-        }
-        if (inputType === "submit") return "Submit";
-        if (inputType === "reset") return "Reset";
-        const title = el.getAttribute("title");
-        return title ? normalizeWhitespace(title) : "";
-      }
-      if (inputType === "image") {
-        const alt = el.getAttribute("alt");
-        if (alt !== null) {
-          const trimmed = normalizeWhitespace(alt);
-          if (trimmed) return trimmed;
-        }
-        const val = el.getAttribute("value");
-        if (val !== null) {
-          const trimmed = normalizeWhitespace(val);
-          if (trimmed) return trimmed;
-        }
-        const title = el.getAttribute("title");
-        return title ? normalizeWhitespace(title) : "Submit Query";
-      }
-    }
-
-    // Associated <label> elements (supports multiple label[for] + wrapping <label>)
-    if (!asEmbeddedChild && LABELABLE_TAGS.has(tag)) {
-      const labels = getAssociatedLabels(el);
-      if (labels.length > 0) {
-        const parts: string[] = [];
-        for (const lbl of labels) {
-          if (isHiddenForAccName(lbl, false) && !inHiddenTree) continue;
-          const lblText = computeContentName(
-            lbl,
-            new Set(visited),
-            inLabelledBy,
-            inHiddenTree,
-            el,
-          );
-          if (lblText) parts.push(lblText);
-        }
-        const combined = normalizeWhitespace(parts.join(" "));
-        if (combined) return combined;
-      }
-    }
-
-    // Do NOT fabricate names for <select>, <textarea>, or <input> by concatenating option/value content
-    if (tag === "select" || tag === "textarea" || tag === "input") {
-      const placeholder =
-        tag === "input" || tag === "textarea"
-          ? el.getAttribute("placeholder")
-          : null;
-      if (placeholder) {
-        const trimmed = normalizeWhitespace(placeholder);
-        if (trimmed) return trimmed;
-      }
-      const title = el.getAttribute("title");
-      return title ? normalizeWhitespace(title) : "";
-    }
-
-    // AccName 1.1 step 2F: Name from content (recursive, ignoring aria-hidden)
-    const fromContent = computeContentName(
-      el,
-      visited,
-      inLabelledBy,
-      inHiddenTree,
-      null,
-    );
-    if (fromContent) return fromContent;
-
-    // AccName 1.1 step 2I: title attribute fallback
-    const title = el.getAttribute("title");
-    return title ? normalizeWhitespace(title) : "";
-  } finally {
-    visited.delete(el);
-  }
-}
-
 export function getAccessibleName(el: Element): string {
-  return computeAccNameInternal(el, new Set<Element>(), false, false, false);
+  try {
+    return computeAccessibleName(el).replace(/\s+/g, " ").trim();
+  } catch {
+    return (
+      el.getAttribute("aria-label")?.trim() ||
+      (el.textContent ?? "").replace(/\s+/g, " ").trim()
+    );
+  }
+}
+
+function getAllStyleSheets(stageEl: Element): CSSStyleSheet[] {
+  const doc = stageEl.ownerDocument;
+  const sheets: CSSStyleSheet[] = [];
+  const seen = new Set<CSSStyleSheet>();
+  const add = (sheet: CSSStyleSheet) => {
+    if (!seen.has(sheet)) {
+      seen.add(sheet);
+      sheets.push(sheet);
+    }
+  };
+  for (const sheet of doc.styleSheets) add(sheet);
+  if (Array.isArray(doc.adoptedStyleSheets)) {
+    for (const sheet of doc.adoptedStyleSheets) add(sheet);
+  }
+  const rootNode = stageEl.getRootNode();
+  if (
+    rootNode !== doc &&
+    "adoptedStyleSheets" in rootNode &&
+    Array.isArray((rootNode as ShadowRoot).adoptedStyleSheets)
+  ) {
+    for (const sheet of (rootNode as ShadowRoot).adoptedStyleSheets) add(sheet);
+  }
+  return sheets;
 }
 
 function toBoxRect(rect: DOMRect): BoxRect {
@@ -811,10 +617,13 @@ function detectNonSemanticReason(
 }
 
 function isModalContained(dlg: HTMLElement, stageEl: Element): boolean {
-  if (dlg.tagName.toLowerCase() === "dialog" && dlg.matches(":modal")) {
-    return true;
+  if (dlg.tagName.toLowerCase() === "dialog") {
+    try {
+      if (dlg.matches(":modal")) return true;
+    } catch {
+      // Ignore environments without :modal
+    }
   }
-  // Any non-inert, visible interactive control inside the stage outside `dlg` means background is NOT contained
   for (const el of stageEl.querySelectorAll(INTERACTIVE_SELECTOR)) {
     if (!dlg.contains(el) && isElementVisible(el)) {
       return false;
@@ -846,7 +655,19 @@ function findPointerCursorSuspects(
   return suspects;
 }
 
-export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
+function readCheckedState(el: HTMLElement): string | null {
+  const ariaChecked = el.getAttribute("aria-checked");
+  if (ariaChecked !== null) return ariaChecked;
+  if (el.tagName.toLowerCase() === "input") {
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (type === "radio" || type === "checkbox") {
+      return (el as HTMLInputElement).checked ? "true" : "false";
+    }
+  }
+  return null;
+}
+
+export function recoverAuditSurface(stageEl: Element): AuditSurface {
   const stops: RecoveredStop[] = [];
   const trackedEls = new Set<Element>();
 
@@ -873,7 +694,6 @@ export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
       tag === "textarea" ||
       tag === "summary";
 
-    // Exclude non-interactive elements with any negative tabindex (e.g. tabindex="-2"), matching tabindex="-1"
     if (
       !isNativeControl &&
       !INTERACTIVE_ROLES.has(role) &&
@@ -884,10 +704,14 @@ export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
       continue;
     }
 
-    const disabled = isElementDisabled(el);
-    const isNativeFocusable = isNativeControl && !disabled;
+    const nativelyDisabled = isNativelyDisabled(el);
+    const ariaDisabled = isAriaDisabled(el);
+    const disabled = nativelyDisabled || ariaDisabled;
+    // aria-disabled="true" keeps focusability (used for boundary buttons / Reset);
+    // only native disabled removes an element from sequential focus order.
+    const isNativeFocusable = isNativeControl && !nativelyDisabled;
     const isSequentiallyFocusable =
-      !disabled &&
+      !nativelyDisabled &&
       ((isNativeFocusable && (parsedTi === null || parsedTi >= 0)) ||
         (parsedTi !== null && parsedTi >= 0));
 
@@ -903,8 +727,11 @@ export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
       tabindex: tabIndexAttr,
       sequentiallyFocusable: isSequentiallyFocusable,
       disabled,
+      nativelyDisabled,
+      ariaDisabled,
       pressed: el.getAttribute("aria-pressed"),
       selected: el.getAttribute("aria-selected"),
+      checked: readCheckedState(el),
       current: el.getAttribute("aria-current"),
       nonSemantic: nonSemanticReason !== null,
       nonSemanticReason,
@@ -925,29 +752,33 @@ export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
     const popoverAttr = dlg.hasAttribute("popover")
       ? (dlg.getAttribute("popover") ?? "").toLowerCase()
       : null;
+    const isPopoverOpen =
+      popoverAttr !== null &&
+      (() => {
+        try {
+          return dlg.matches(":popover-open");
+        } catch {
+          return false;
+        }
+      })();
+    // <dialog popover="auto"> opens via :popover-open without setting [open].
     const isOpen =
       tag === "dialog"
-        ? dlg.hasAttribute("open")
+        ? dlg.hasAttribute("open") || isPopoverOpen
         : popoverAttr !== null
-          ? (() => {
-              try {
-                return dlg.matches(":popover-open");
-              } catch {
-                return isElementVisible(dlg);
-              }
-            })()
+          ? isPopoverOpen
           : isElementVisible(dlg);
 
     let closeChannel: RecoveredOverlay["closeChannel"] = "custom-non-native";
-    if (tag === "dialog") {
+    if (popoverAttr === "" || popoverAttr === "auto") {
+      closeChannel = "native-popover-auto";
+    } else if (popoverAttr === "hint") {
+      closeChannel = "native-popover-hint";
+    } else if (tag === "dialog") {
       closeChannel =
         dlg.getAttribute("closedby")?.toLowerCase() === "none"
           ? "custom-non-native"
           : "native-dialog";
-    } else if (popoverAttr === "" || popoverAttr === "auto") {
-      closeChannel = "native-popover-auto";
-    } else if (popoverAttr === "hint") {
-      closeChannel = "native-popover-hint";
     }
 
     const isNativeModalDialog =
@@ -975,7 +806,7 @@ export function recoverTier1Kernel(stageEl: Element): Tier1Kernel {
 
   const regions: RecoveredRegion[] = [
     ...stageEl.querySelectorAll(
-      "nav, article[aria-labelledby], section[aria-labelledby], [role='region'], [role='tablist']",
+      "nav, article[aria-labelledby], section[aria-labelledby], [role='region'], [role='tablist'], fieldset",
     ),
   ]
     .filter((el): el is HTMLElement => isElementVisible(el))
@@ -1002,11 +833,11 @@ export function computeSpatialNavNext(
   currentEl: Element | null,
   direction: "up" | "down" | "left" | "right",
 ): HTMLElement | null {
-  const { stops } = recoverTier1Kernel(stageEl);
+  const { stops } = recoverAuditSurface(stageEl);
   const candidates = stops.filter(
     (s) =>
       !s.nonSemantic &&
-      !s.disabled &&
+      !s.nativelyDisabled &&
       (s.sequentiallyFocusable || s.el === currentEl),
   );
   const first = candidates[0];
@@ -1045,11 +876,29 @@ export function computeSpatialNavNext(
   return best || (currentEl as HTMLElement);
 }
 
+/**
+ * WCAG 2.5.8 Inline Exception: ONLY exempt inline `<a>` links constrained by
+ * the line-height of surrounding non-link prose text (paragraphs, blockquotes,
+ * figcaptions, definition descriptions). Do NOT exempt navigation links inside
+ * `<li>` or data-table action links inside `<td>`/`<th>`.
+ */
 function isProseInlineAnchor(el: HTMLElement): boolean {
   if (el.tagName.toLowerCase() !== "a") return false;
-  return Boolean(
-    el.closest("p, li, dd, td, th, blockquote, figcaption, code, pre"),
-  );
+  const view = el.ownerDocument.defaultView;
+  if (view) {
+    const display = view.getComputedStyle(el).display;
+    if (display !== "inline") return false;
+  }
+  const proseHost = el.closest("p, blockquote, figcaption, dd");
+  if (!proseHost) return false;
+  const hostText = (proseHost.textContent ?? "").replace(/\s+/g, " ").trim();
+  let linkTextLen = 0;
+  for (const anchor of proseHost.querySelectorAll("a[href]")) {
+    linkTextLen += (anchor.textContent ?? "")
+      .replace(/\s+/g, " ")
+      .trim().length;
+  }
+  return hostText.length - linkTextLen >= 12;
 }
 
 function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
@@ -1062,16 +911,18 @@ function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
 }
 
 /**
- * Two-tier target separation (`Q6` / `I9`):
- * - `hardFailures`: ALL overlapping sibling interactive rects (>1.5px on both axes, including inset-padding overlap),
- *   or WCAG 2.5.8 (`< 24px`) violations on non-prose controls.
- * - `coarseWarnings`: visionOS (`60pt` / `16pt` gap) & coarse-touch warnings, plus `[data-axm-attachment="tight"]` over multiple siblings.
+ * Two-tier target separation (`target-size-minimum`):
+ * - `hardFailures` (`normative-spec`): overlapping sibling interactive rects
+ *   (>1.5px on both axes) or WCAG 2.5.8 (<24px without 24px circle clearance).
+ * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis),
+ *   crowded pairs (center distance <56px and edge gap <12px), and
+ *   `[data-axm-attachment="tight"]` enclosing 2+ interactive siblings.
  */
 export function computeTargetSeparation(
   stageEl: Element,
 ): TargetSeparationResult {
-  const { stops } = recoverTier1Kernel(stageEl);
-  const focusable = stops.filter((s) => !s.nonSemantic && !s.disabled);
+  const { stops } = recoverAuditSurface(stageEl);
+  const focusable = stops.filter((s) => !s.nonSemantic && !s.nativelyDisabled);
   const hardFailures: SpacingIssue[] = [];
   const coarseWarnings: SpacingIssue[] = [];
 
@@ -1101,6 +952,7 @@ export function computeTargetSeparation(
         aHas24SpacingException = false;
         hardFailures.push({
           tier: "hard-fail",
+          category: "normative-spec",
           type: "wcag-258",
           el: a.el,
           label: a.accName || a.tag,
@@ -1118,10 +970,11 @@ export function computeTargetSeparation(
     ) {
       coarseWarnings.push({
         tier: "coarse-warn",
+        category: "model-advisory",
         type: "small-target",
         el: a.el,
         label: a.accName || a.tag,
-        detail: `${fmtPx(a.rect.width)}x${fmtPx(a.rect.height)}px (< 44px coarse / 60pt visionOS comfort)`,
+        detail: `${fmtPx(a.rect.width)}x${fmtPx(a.rect.height)}px (< 28px compact comfort; consider >= 44px for coarse touch / 60pt for visionOS)`,
       });
     }
 
@@ -1141,11 +994,12 @@ export function computeTargetSeparation(
           isRectContained(a.rect, b.rect) || isRectContained(b.rect, a.rect);
         hardFailures.push({
           tier: "hard-fail",
+          category: "normative-spec",
           type: "overlap",
           el: b.el,
           label: `${a.accName || a.tag} \u2194 ${b.accName || b.tag}`,
           detail: insetOverlap
-            ? `Interactive hit boxes overlap by ${Math.round(xOverlap)}x${Math.round(yOverlap)}px (inset border-box overlap inside host padding/box; render AttachAction as an adjacent non-overlapping sibling)`
+            ? `Interactive hit boxes overlap by ${Math.round(xOverlap)}x${Math.round(yOverlap)}px (inset border-box overlap inside host padding/box; render auxiliary action as an adjacent non-overlapping sibling)`
             : `Interactive hit boxes overlap by ${Math.round(xOverlap)}x${Math.round(yOverlap)}px`,
         });
         continue;
@@ -1164,16 +1018,16 @@ export function computeTargetSeparation(
       if (!aProse && !isProseInlineAnchor(b.el) && dist < 56 && edgeGap < 12) {
         coarseWarnings.push({
           tier: "coarse-warn",
+          category: "model-advisory",
           type: "crowded-pair",
           el: b.el,
           label: `${a.accName || a.tag} \u2194 ${b.accName || b.tag}`,
-          detail: `center distance ${Math.round(dist)}px, gap ${Math.round(edgeGap)}px (< 60pt / 16pt HIG guideline)`,
+          detail: `center distance ${Math.round(dist)}px (< 56px), edge gap ${Math.round(edgeGap)}px (< 12px); visionOS HIG recommends 60pt / 16pt separation`,
         });
       }
     }
   }
 
-  // Flag `@design-axioms/layout` tight attachment enclosing 2+ visible interactive siblings
   for (const tightEl of stageEl.querySelectorAll(
     "[data-axm-attachment='tight']",
   )) {
@@ -1183,6 +1037,7 @@ export function computeTargetSeparation(
     if (childStops.length >= 2 && firstChild) {
       coarseWarnings.push({
         tier: "coarse-warn",
+        category: "model-advisory",
         type: "tight-attachment",
         el: firstChild.el,
         label: `data-axm-attachment="tight" (${childStops.length} interactive controls)`,
@@ -1200,13 +1055,7 @@ export function computeTargetSeparation(
   };
 }
 
-export function computeVisionOsSpacing(
-  stageEl: Element,
-): TargetSeparationResult {
-  return computeTargetSeparation(stageEl);
-}
-
-function declaresVisibleFocusIndicator(style: CSSStyleDeclaration): boolean {
+function declaresVisibleIndicator(style: CSSStyleDeclaration): boolean {
   const outline = style.getPropertyValue("outline").trim().toLowerCase();
   const outlineStyle = style
     .getPropertyValue("outline-style")
@@ -1271,11 +1120,28 @@ function declaresVisibleFocusIndicator(style: CSSStyleDeclaration): boolean {
   return false;
 }
 
+function hasTopStickyOrFixedHeader(doc: Document): boolean {
+  const view = doc.defaultView;
+  if (!view) return false;
+  for (const el of doc.querySelectorAll("header, nav, [role='banner']")) {
+    if (!isElementVisible(el)) continue;
+    const style = view.getComputedStyle(el);
+    if (style.position === "fixed" || style.position === "sticky") {
+      const r = el.getBoundingClientRect();
+      if (r.top <= 4 && r.height >= 24) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * `Q2`: Audits local `#hash` destination links (`<a href="#id">`) to verify:
- * 1) fragment decodes cleanly, 2) target exists, 3) target is programmatically focusable, and
- * 4) a stylesheet rule declares a visible `:focus` indicator (not only `:focus-visible`, and not
- *    `outline: none` / `outline: 0` without a replacement indicator) on negative-tabindex targets.
+ * Audits local `#hash` destination links (`<a href="#id">`) across both
+ * `document.styleSheets` and `adoptedStyleSheets`:
+ * 1) fragment decodes cleanly, 2) target exists, 3) target is focusable,
+ * 4) target declares visible arrival styling via `:target`, `:target:focus`,
+ *    `:focus-visible`, or `:focus`, and
+ * 5) target declares `scroll-margin-block-start` when a fixed/sticky top header
+ *    is present (WCAG 2.4.11).
  */
 export function computeHashDestinationAudit(
   stageEl: Element,
@@ -1289,11 +1155,14 @@ export function computeHashDestinationAudit(
   const malformedFragments: string[] = [];
   const missingTargets: string[] = [];
   const nonFocusableTargets: string[] = [];
-  const missingFocusStyle: string[] = [];
+  const missingArrivalStyle: string[] = [];
+  const focusVisibleOnlyAdvisories: string[] = [];
+  const missingScrollMargin: string[] = [];
   const checkedIds = new Set<string>();
 
+  const sheets = getAllStyleSheets(stageEl);
   let blockedSheets = 0;
-  for (const sheet of doc.styleSheets) {
+  for (const sheet of sheets) {
     try {
       void sheet.cssRules;
     } catch {
@@ -1301,17 +1170,25 @@ export function computeHashDestinationAudit(
     }
   }
   const unverifiedDueToCors = blockedSheets > 0;
+  const stickyHeader = hasTopStickyOrFixedHeader(doc);
 
-  const hasExplicitFocusRule = (target: HTMLElement): boolean => {
+  const inspectArrivalRules = (
+    target: HTMLElement,
+  ): {
+    hasTargetOrFocus: boolean;
+    hasFocusVisible: boolean;
+  } => {
+    let hasTargetOrFocus = false;
+    let hasFocusVisible = false;
     try {
-      for (const sheet of doc.styleSheets) {
+      for (const sheet of sheets) {
         let rules: CSSRuleList;
         try {
           rules = sheet.cssRules;
         } catch {
           continue;
         }
-        const scanRules = (ruleList: CSSRuleList): boolean => {
+        const scanRules = (ruleList: CSSRuleList): void => {
           for (const r of ruleList) {
             if (
               typeof CSSMediaRule !== "undefined" &&
@@ -1324,37 +1201,55 @@ export function computeHashDestinationAudit(
                   // Continue if conditionText isn't evaluable
                 }
               }
-              if (scanRules(r.cssRules)) return true;
+              scanRules(r.cssRules);
             } else if (r instanceof CSSStyleRule) {
-              if (!declaresVisibleFocusIndicator(r.style)) continue;
+              if (!declaresVisibleIndicator(r.style)) continue;
               for (const rawPart of r.selectorText.split(",")) {
                 const part = rawPart.trim();
                 if (!part) continue;
-                // Require :focus on the subject (rightmost compound selector), not an ancestor
                 const subject = part.split(/[\s>+~]+/).pop() ?? "";
-                if (!/:focus\b(?!-within|-visible)/.test(subject)) continue;
+                const matchesTarget = /:target\b/.test(subject);
+                const matchesBareFocus = /:focus\b(?!-within|-visible)/.test(
+                  subject,
+                );
+                const matchesFocusVisible = /:focus-visible\b/.test(subject);
+                if (
+                  !matchesTarget &&
+                  !matchesBareFocus &&
+                  !matchesFocusVisible
+                ) {
+                  continue;
+                }
                 const base = part
+                  .replace(/:target\b/g, "")
+                  .replace(/:focus-visible\b/g, "")
                   .replace(/:focus\b(?!-within|-visible)/g, "")
                   .replace(/::[\w-]+/g, "")
                   .trim();
                 try {
-                  if (!base || target.matches(base)) return true;
+                  if (!base || target.matches(base)) {
+                    if (matchesTarget || matchesBareFocus) {
+                      hasTargetOrFocus = true;
+                    }
+                    if (matchesFocusVisible) {
+                      hasFocusVisible = true;
+                    }
+                  }
                 } catch {
-                  // Ignore CSS nesting / unknown pseudo selectors
+                  // Ignore complex selectors unsupported by matches()
                 }
               }
             } else if ("cssRules" in r && r.cssRules) {
-              if (scanRules(r.cssRules as CSSRuleList)) return true;
+              scanRules(r.cssRules as CSSRuleList);
             }
           }
-          return false;
         };
-        if (scanRules(rules)) return true;
+        scanRules(rules);
       }
     } catch {
-      return false;
+      // Ignore stylesheet traversal errors
     }
-    return false;
+    return { hasTargetOrFocus, hasFocusVisible };
   };
 
   for (const link of hashLinks) {
@@ -1389,7 +1284,7 @@ export function computeHashDestinationAudit(
       targetTag === "textarea" ||
       targetTag === "summary";
     const isTargetFocusable =
-      !isElementDisabled(target) &&
+      !isNativelyDisabled(target) &&
       !target.closest("[inert]") &&
       (parsedTi !== null || isNativeFocusableTarget);
 
@@ -1397,13 +1292,23 @@ export function computeHashDestinationAudit(
       nonFocusableTargets.push(id);
       continue;
     }
-    if (
-      parsedTi !== null &&
-      parsedTi < 0 &&
-      !hasExplicitFocusRule(target) &&
-      !unverifiedDueToCors
-    ) {
-      missingFocusStyle.push(id);
+
+    if (stickyHeader && view) {
+      const scrollMargin = Number.parseFloat(
+        view.getComputedStyle(target).scrollMarginBlockStart || "0",
+      );
+      if (!Number.isFinite(scrollMargin) || scrollMargin <= 0) {
+        missingScrollMargin.push(id);
+      }
+    }
+
+    if (parsedTi !== null && parsedTi < 0 && !unverifiedDueToCors) {
+      const arrival = inspectArrivalRules(target);
+      if (!arrival.hasTargetOrFocus && !arrival.hasFocusVisible) {
+        missingArrivalStyle.push(id);
+      } else if (!arrival.hasTargetOrFocus && arrival.hasFocusVisible) {
+        focusVisibleOnlyAdvisories.push(id);
+      }
     }
   }
 
@@ -1412,15 +1317,17 @@ export function computeHashDestinationAudit(
     malformedFragments,
     missingTargets,
     nonFocusableTargets,
-    missingFocusStyle,
+    missingArrivalStyle,
+    focusVisibleOnlyAdvisories,
+    missingScrollMargin,
     ...(unverifiedDueToCors ? { unverifiedDueToCors: true } : {}),
   };
 }
 
 export function computeSwitchScanStats(stageEl: Element): SwitchScanStats {
-  const { stops, regions } = recoverTier1Kernel(stageEl);
+  const { stops, regions } = recoverAuditSurface(stageEl);
   const focusable = stops.filter(
-    (s) => !s.nonSemantic && !s.disabled && s.sequentiallyFocusable,
+    (s) => !s.nonSemantic && !s.nativelyDisabled && s.sequentiallyFocusable,
   );
   const flatStepsWorst = focusable.length;
   const flatStepsAvg = focusable.length
@@ -1497,10 +1404,13 @@ export function buildAgentYaml(
       "navigation",
       "region",
       "article",
+      "group",
       "tablist",
       "tab",
       "button",
       "link",
+      "radio",
+      "checkbox",
       "combobox",
       "slider",
       "textbox",
@@ -1514,9 +1424,16 @@ export function buildAgentYaml(
       if (node.getAttribute("aria-current") === "true") attrs.push("current");
       if (node.getAttribute("aria-pressed"))
         attrs.push(`pressed=${node.getAttribute("aria-pressed")}`);
-      if (node.hasAttribute("disabled")) attrs.push("disabled");
-      if (role === "slider")
-        attrs.push(`valuenow=${node.getAttribute("aria-valuenow")}`);
+      if (readCheckedState(node as HTMLElement) === "true")
+        attrs.push("checked");
+      if (isElementDisabled(node)) attrs.push("disabled");
+      if (role === "slider") {
+        const val =
+          node.tagName.toLowerCase() === "input"
+            ? (node as HTMLInputElement).value
+            : node.getAttribute("aria-valuenow");
+        attrs.push(`valuenow=${val}`);
+      }
       const attrStr = attrs.length ? ` [${attrs.join(", ")}]` : "";
       const labelStr = name ? ` "${name}"` : "";
       lines.push(`${indent}- ${role}${labelStr}${attrStr}`);
@@ -1531,50 +1448,12 @@ export function buildAgentYaml(
 
   let trackedLocatorOk: boolean | null = null;
   if (trackedTargetName) {
-    const { stops } = recoverTier1Kernel(stageEl);
+    const { stops } = recoverAuditSurface(stageEl);
     trackedLocatorOk = stops.some(
       (s) => s.role === "button" && s.accName === trackedTargetName,
     );
   }
   return { yaml: lines.join("\n"), trackedLocatorOk };
-}
-
-/**
- * Pure optional validator for serialized Tier 2 IR documents (`INTERACTION-IR.md`).
- * Live DOM auditing (`auditSnapshot`) operates directly on the rendered DOM and never requires a Tier 2 AST.
- */
-export function validateTier2IR(
-  ir: Record<string, unknown> | null | undefined,
-): StaticIRDiagnostic[] {
-  const diagnostics: StaticIRDiagnostic[] = [];
-  const surfaces =
-    (ir?.surfaces as Array<Record<string, unknown>> | undefined) ?? [];
-  for (const surface of surfaces) {
-    if (surface.kind === "ephemeral" || surface.kind === "modal") {
-      for (const scope of (surface.scopes as
-        Array<Record<string, unknown>> | undefined) ?? []) {
-        if (scope.commitPolicy === "follow-focus") {
-          diagnostics.push({
-            invariant: "I4",
-            severity: "fail",
-            message: `Static IR error: commitPolicy "follow-focus" is forbidden inside "${String(surface.kind)}" surface "${String(surface.id)}".`,
-          });
-        }
-      }
-    }
-    if (
-      surface.kind === "hint" &&
-      Array.isArray(surface.scopes) &&
-      surface.scopes.length > 0
-    ) {
-      diagnostics.push({
-        invariant: "I4",
-        severity: "fail",
-        message: `Static IR error: "hint" surface "${String(surface.id)}" cannot contain interactive NavigationScopes.`,
-      });
-    }
-  }
-  return diagnostics;
 }
 
 interface DirectManipulationScan {
@@ -1589,6 +1468,7 @@ function scanDirectManipulationAndHover(
   const hoverOnlyWarnings: string[] = [];
   const doc = stageEl.ownerDocument;
   const view = doc.defaultView;
+  const moveLabelRe = /\b(move|reorder|earlier|later|swap|up|down)\b/i;
 
   // 1. role="application" in document UI
   for (const appEl of stageEl.querySelectorAll("[role='application']")) {
@@ -1599,8 +1479,7 @@ function scanDirectManipulationAndHover(
     }
   }
 
-  // 2. [draggable="true"] items without enabled discrete move/reorder button parity
-  const moveLabelRe = /\b(move|reorder|earlier|later|swap)\b/i;
+  // 2. [draggable="true"] items without discrete move/reorder button parity
   const checkedDraggableContainers = new Set<Element>();
   for (const item of stageEl.querySelectorAll("[draggable='true']")) {
     if (!isElementVisible(item)) continue;
@@ -1612,7 +1491,7 @@ function scanDirectManipulationAndHover(
 
     const siblingButtons = [
       ...container.querySelectorAll("button, [role='button']"),
-    ].filter((b) => isElementVisible(b) && !isElementDisabled(b));
+    ].filter((b) => isElementVisible(b) && !isNativelyDisabled(b));
     const hasMoveButtons = siblingButtons.some(
       (b) =>
         b.hasAttribute("data-reorder-up") ||
@@ -1621,18 +1500,18 @@ function scanDirectManipulationAndHover(
     );
     if (!hasMoveButtons) {
       structuralFailures.push(
-        `[draggable="true"] item ("${getAccessibleName(item) || tag}") lacks enabled discrete move/reorder buttons (WCAG 2.5.7 / Q4)`,
+        `[draggable="true"] item ("${getAccessibleName(item) || tag}") lacks discrete move/reorder buttons (WCAG 2.5.7)`,
       );
     }
   }
 
-  // 3. Broken [role="slider"] controls (missing focusability or numeric aria-valuenow; min/max default to 0/100 in ARIA)
+  // 3. Broken [role="slider"] controls
   for (const slider of stageEl.querySelectorAll("[role='slider']")) {
     if (!isElementVisible(slider)) continue;
     const ti = slider.getAttribute("tabindex");
     const parsedTi = parseTabIndex(ti);
     const tag = slider.tagName.toLowerCase();
-    const disabled = isElementDisabled(slider);
+    const disabled = isNativelyDisabled(slider);
     const isNativeFocusable =
       (tag === "button" ||
         tag === "input" ||
@@ -1654,18 +1533,21 @@ function scanDirectManipulationAndHover(
     const hasValidMax =
       rawMax === null ||
       (rawMax.trim() !== "" && Number.isFinite(Number(rawMax)));
-    const hasValueAttrs = hasValidValueNow && hasValidMin && hasValidMax;
-    if (!isFocusable || !hasValueAttrs) {
+    if (!isFocusable || !(hasValidValueNow && hasValidMin && hasValidMax)) {
       structuralFailures.push(
         `role="slider" ("${getAccessibleName(slider) || "slider"}") is ${!isFocusable ? "not keyboard-focusable" : "missing numeric aria-valuenow or has invalid aria-valuemin/max"}`,
       );
     }
   }
 
-  // 4. Non-interactive elements using resize cursors as pointer-only handles
+  // 4. Non-interactive elements using resize cursors or pointer-capture drag handles
   if (view) {
-    for (const el of stageEl.querySelectorAll("div, span")) {
+    for (const el of stageEl.querySelectorAll(
+      "div, span, [data-drag-handle]",
+    )) {
       if (!isElementVisible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      if (tag === "canvas" || tag === "input" || tag === "svg") continue;
       const role = getEffectiveRole(el);
       const isFocusableSplitter =
         role === "separator" && el.hasAttribute("tabindex");
@@ -1676,16 +1558,43 @@ function scanDirectManipulationAndHover(
       ) {
         continue;
       }
-      const cursor = view.getComputedStyle(el).cursor;
-      if (RESIZE_CURSORS.has(cursor)) {
+      const style = view.getComputedStyle(el);
+      if (RESIZE_CURSORS.has(style.cursor)) {
         structuralFailures.push(
-          `Pointer-only resize handle (<${el.tagName.toLowerCase()} style="cursor: ${cursor}">) without role="slider" + keyboard parity`,
+          `Pointer-only resize handle (<${tag} style="cursor: ${style.cursor}">) without native <input type="range"> or role="slider" keyboard parity`,
         );
+        continue;
+      }
+      // Pointer-capture drag handle (touch-action: none or [data-drag-handle]) without sibling move/reorder parity
+      if (style.touchAction === "none" || el.hasAttribute("data-drag-handle")) {
+        const container =
+          el.closest("li, [role='listitem'], article, section") ??
+          el.parentElement ??
+          stageEl;
+        const hasParity = [
+          ...container.querySelectorAll(
+            "button, [role='button'], input[type='range'], [role='slider']",
+          ),
+        ].some(
+          (b) =>
+            isElementVisible(b) &&
+            !isNativelyDisabled(b) &&
+            (b.tagName.toLowerCase() === "input" ||
+              b.getAttribute("role") === "slider" ||
+              b.hasAttribute("data-reorder-up") ||
+              b.hasAttribute("data-reorder-down") ||
+              moveLabelRe.test(getAccessibleName(b))),
+        );
+        if (!hasParity) {
+          structuralFailures.push(
+            `Pointer-capture drag surface (<${tag}> with ${el.hasAttribute("data-drag-handle") ? "data-drag-handle" : "touch-action: none"}) lacks visible discrete button or slider parity (WCAG 2.5.7)`,
+          );
+        }
       }
     }
   }
 
-  // 5. Readable stylesheet scan for :hover-only reveal of interactive descendants without :focus/:focus-within
+  // 5. Readable stylesheet scan (including adoptedStyleSheets) for :hover-only interactive reveals
   const hoverRevealBases = new Set<string>();
   const focusRevealSelectors: string[] = [];
   const collectRules = (ruleList: CSSRuleList) => {
@@ -1707,9 +1616,7 @@ function scanDirectManipulationAndHover(
           parts.length > 0 &&
           parts.every((p) => p.includes(":hover") && !/:focus/.test(p));
         if (allHover) {
-          for (const p of parts) {
-            hoverRevealBases.add(p);
-          }
+          for (const p of parts) hoverRevealBases.add(p);
         } else if (parts.some((p) => /:focus/.test(p))) {
           focusRevealSelectors.push(...parts);
         }
@@ -1719,7 +1626,7 @@ function scanDirectManipulationAndHover(
     }
   };
   try {
-    for (const sheet of doc.styleSheets) {
+    for (const sheet of getAllStyleSheets(stageEl)) {
       try {
         collectRules(sheet.cssRules);
       } catch {
@@ -1758,18 +1665,51 @@ function scanDirectManipulationAndHover(
 }
 
 /**
- * Audits `stageEl` for Pillar 3 invariants `I1`–`I10`.
- * Never mutates DOM/ARIA/tabindex. Behavioral invariants explicitly report `"not-probed"`
- * unless observed evidence is provided via `observed` (from Layer 1b probes or runtime harness).
+ * Audits `stageEl` for web-native interaction rules.
+ * Never mutates DOM/ARIA/tabindex (verified via `MutationObserver.takeRecords()`).
+ * Behavioral rules ALWAYS report `"not-probed"` unless observed evidence is provided.
  */
 export function auditSnapshot(
   stageEl: Element,
   observed: ObservedRuntimeEvidence = {},
-) {
-  const kernel = recoverTier1Kernel(stageEl);
+): AuditSnapshotResult {
+  const observerSupported = typeof MutationObserver === "function";
+  let mutationObserver: MutationObserver | null = null;
+  if (observerSupported) {
+    mutationObserver = new MutationObserver(() => {
+      // Inspected synchronously via takeRecords() before disconnecting.
+    });
+    mutationObserver.observe(stageEl, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+  }
+
+  let surface: AuditSurface;
+  let spacing: TargetSeparationResult;
+  let hashAudit: HashDestinationAudit;
+  let switchStats: SwitchScanStats;
+  let dmScan: DirectManipulationScan;
+  let observedMutations = 0;
+
+  try {
+    surface = recoverAuditSurface(stageEl);
+    dmScan = scanDirectManipulationAndHover(stageEl);
+    hashAudit = computeHashDestinationAudit(stageEl);
+    spacing = computeTargetSeparation(stageEl);
+    switchStats = computeSwitchScanStats(stageEl);
+  } finally {
+    if (mutationObserver) {
+      observedMutations = mutationObserver.takeRecords().length;
+      mutationObserver.disconnect();
+    }
+  }
+
   const results: AuditResultItem[] = [];
 
-  // I1: Single Primary Target (No interactive nesting; excludes focusable container landmarks & scrollable regions)
+  // 1. no-nested-interactive (normative-spec)
   const isInteractiveNestingAncestor = (el: HTMLElement): boolean => {
     const tag = el.tagName.toLowerCase();
     const role = getEffectiveRole(el);
@@ -1796,8 +1736,7 @@ export function auditSnapshot(
   };
 
   const nestedViolations: string[] = [];
-  for (const stop of kernel.stops) {
-    // Skip container landmarks (e.g. <section role="region" tabindex="0">) as nesting targets
+  for (const stop of surface.stops) {
     if (
       CONTAINER_NON_INTERACTIVE_ROLES.has(stop.role) &&
       !stop.el.hasAttribute("onclick")
@@ -1816,32 +1755,34 @@ export function auditSnapshot(
     }
   }
   results.push({
-    id: "I1",
-    title: "Single Primary Target (No Nesting)",
+    id: "no-nested-interactive",
+    title: "No nested interactive controls",
+    category: "normative-spec",
+    scope: "static",
     status: nestedViolations.length ? "fail" : "pass",
     detail: nestedViolations.length
-      ? `Nested interactive stops detected: ${nestedViolations.join("; ")}. Breaks Xbox A, VoiceOver AXPress, and AI AXTree.`
-      : `${kernel.stops.length} non-nested stops; auxiliary actions sit as adjacent siblings.`,
+      ? `Nested interactive controls detected: ${nestedViolations.join("; ")}.`
+      : `${surface.stops.length} non-nested interactive controls.`,
   });
 
-  // I2: Abstract Activation & Stable Toggle (Q7)
-  const nonSemantic = kernel.stops.filter((s) => s.nonSemantic);
-  const doubleNeg = kernel.stops.filter(
+  // 2. semantic-controls-and-toggles (normative-spec)
+  const nonSemantic = surface.stops.filter((s) => s.nonSemantic);
+  const doubleNeg = surface.stops.filter(
     (s) =>
       s.role === "button" &&
       s.pressed === "true" &&
       /\b(unfollow|disable|remove|unmute|unsubscribe)\b/i.test(s.accName),
   );
   const labelSwaps = observed.labelSwapInvokes ?? [];
-  const pointerSuspects = kernel.pointerCursorSuspects;
-  let i2Status: AuditStatus = "pass";
-  let i2Detail =
-    "Structural controls use native <a href>/<button> semantics and non-inverted toggles.";
+  const pointerSuspects = surface.pointerCursorSuspects;
+  let semanticStatus: AuditStatus = "pass";
+  let semanticDetail =
+    "Interactive controls use native HTML semantics and non-inverted toggle labels.";
   if (nonSemantic.length || doubleNeg.length) {
-    i2Status = "fail";
+    semanticStatus = "fail";
     const firstNonSem = nonSemantic[0];
     const firstDoubleNeg = doubleNeg[0];
-    i2Detail = [
+    semanticDetail = [
       firstNonSem
         ? (firstNonSem.nonSemanticReason ??
           `${nonSemantic.length} non-semantic interactive element(s)`)
@@ -1853,10 +1794,10 @@ export function auditSnapshot(
       .filter(Boolean)
       .join(" | ");
   } else if (labelSwaps.length || pointerSuspects.length) {
-    i2Status = "warn";
-    i2Detail = [
+    semanticStatus = "warn";
+    semanticDetail = [
       labelSwaps.length
-        ? `Label-swapping Invoke detected (${labelSwaps.join(", ")}) without aria-pressed: valid single-verb Invoke, but mutates AXTree locator identity (Q7).`
+        ? `Label-swapping button without aria-pressed (${labelSwaps.join(", ")}): mutates accessible name on activation.`
         : "",
       pointerSuspects.length
         ? `${pointerSuspects.length} leaf non-interactive element(s) with cursor: pointer ("${getAccessibleName(pointerSuspects[0]!) || pointerSuspects[0]!.tagName.toLowerCase()}") — verify native <button>/<a href> activation.`
@@ -1866,223 +1807,323 @@ export function auditSnapshot(
       .join(" | ");
   }
   results.push({
-    id: "I2",
-    title: "Abstract Activation & Stable Toggle",
-    status: i2Status,
-    detail: i2Detail,
+    id: "semantic-controls-and-toggles",
+    title: "Semantic controls and stable toggles",
+    category: "normative-spec",
+    scope: "static",
+    status: semanticStatus,
+    detail: semanticDetail,
   });
 
-  // I3: Modality-Agnostic Dismissal
-  const openOverlays = kernel.overlays.filter((o) => o.open);
+  // 3. native-close-request (axiomatic-policy — NO evidence-free PASS)
+  const openOverlays = surface.overlays.filter((o) => o.open);
   const customOverlays = openOverlays.filter(
     (o) => o.closeChannel === "custom-non-native",
   );
-  let i3Status: AuditStatus;
-  let i3Detail: string;
+  let closeStatus: AuditStatus;
+  let closeDetail: string;
   if (customOverlays.length || observed.closeRequestFailed) {
-    i3Status = "fail";
-    i3Detail = observed.closeRequestFailed
-      ? "Overlay ignored modality-agnostic close request (Xbox B / VoiceOver Z-scrub / Escape)."
-      : `Open custom overlay (${customOverlays.map((o) => o.id || o.tag).join(", ")}) bypasses native <dialog> / [popover="auto"] close-request channel.`;
-  } else if (observed.closeRequestVerified || openOverlays.length > 0) {
-    i3Status = "pass";
-    i3Detail = observed.closeRequestVerified
-      ? "Verified modality-agnostic dismissal on live overlay."
-      : `Open overlay (${openOverlays.map((o) => o.closeChannel).join(", ")}) binds native CloseRequest channel (runtime dismissal not yet probed).`;
+    closeStatus = "fail";
+    closeDetail = observed.closeRequestFailed
+      ? "Overlay ignored modality-agnostic CloseRequest dismissal."
+      : `Open custom overlay (${customOverlays.map((o) => o.id || o.tag).join(", ")}) bypasses native <dialog> / [popover="auto"].`;
+  } else if (observed.closeRequestVerified) {
+    closeStatus = "pass";
+    closeDetail = "Verified modality-agnostic dismissal on live overlay.";
+  } else if (openOverlays.length > 0) {
+    closeStatus = "not-probed";
+    closeDetail = `Open native overlay (${openOverlays.map((o) => o.closeChannel).join(", ")}) detected structurally; run behavioral probes to verify runtime dismissal.`;
   } else {
-    i3Status = "not-probed";
-    i3Detail =
-      "No open overlay in static snapshot (run --probe or open an overlay to verify runtime dismissal).";
+    closeStatus = "not-probed";
+    closeDetail =
+      "No open overlay probed (run with `{ probe: true }` to verify live dismissal).";
   }
   results.push({
-    id: "I3",
-    title: "Modality-Agnostic Dismissal",
-    status: i3Status,
-    detail: i3Detail,
+    id: "native-close-request",
+    title: "Native CloseRequest dismissal",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+    status: closeStatus,
+    detail: closeDetail,
   });
 
-  // I4: Exploration != Commitment
-  let i4Status: AuditStatus;
-  let i4Detail: string;
+  // 4. explore-without-commit (axiomatic-policy)
+  let exploreStatus: AuditStatus;
+  let exploreDetail: string;
   if (observed.committedOnExplore) {
-    i4Status = "fail";
-    i4Detail =
-      "Focus traversal inside overlay mutated Selection without explicit activation!";
+    exploreStatus = "fail";
+    exploreDetail =
+      "Focus traversal mutated selection/toggle state via script without explicit activation.";
   } else if (observed.exploreWithoutCommitVerified) {
-    i4Status = "pass";
-    i4Detail =
-      "Probed overlay traversal preserves domain Selection until explicit activation.";
+    exploreStatus = "pass";
+    exploreDetail =
+      "Probed focus traversal preserved selection/state until explicit activation (native radio arrow selection exempt per WCAG 3.2.2).";
   } else {
-    i4Status = "not-probed";
-    i4Detail =
-      "Exploration-vs-commitment requires behavioral probing (--probe or live overlay navigation).";
+    exploreStatus = "not-probed";
+    exploreDetail =
+      "Requires behavioral probing (`{ probe: true }`) to verify focus exploration does not commit.";
   }
   results.push({
-    id: "I4",
-    title: "Exploration \u2260 Commitment",
-    status: i4Status,
-    detail: i4Detail,
+    id: "explore-without-commit",
+    title: "Focus exploration does not commit via script",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+    status: exploreStatus,
+    detail: exploreDetail,
   });
 
-  // I5: Domain State Outlives Presentation & Zero-Fit Readout
-  let i5Status: AuditStatus;
-  let i5Detail: string;
+  // 5. state-survives-resize (axiomatic-policy)
+  let resizeStatus: AuditStatus;
+  let resizeDetail: string;
   if (observed.stateSurvivalFailed) {
-    i5Status = "fail";
-    i5Detail = observed.stateSurvivalFailed;
+    resizeStatus = "fail";
+    resizeDetail = observed.stateSurvivalFailed;
   } else if (observed.stateSurvivalVerified) {
-    i5Status = "pass";
-    i5Detail =
-      "Domain Selection/Presence and visible controls survived container/viewport adaptation.";
+    resizeStatus = "pass";
+    resizeDetail =
+      "Interactive controls and selection/toggle/checked state survived viewport resize.";
   } else {
-    i5Status = "not-probed";
-    i5Detail =
-      "Responsive state survival requires viewport/container resize probing (--probe).";
+    resizeStatus = "not-probed";
+    resizeDetail = "Requires behavioral resize probing (`{ probe: true }`).";
   }
   results.push({
-    id: "I5",
-    title: "State Survival & Zero-Fit Readout",
-    status: i5Status,
-    detail: i5Detail,
+    id: "state-survives-resize",
+    title: "Controls and state survive viewport resize",
+    category: "axiomatic-policy",
+    scope: "behavioral",
+    status: resizeStatus,
+    detail: resizeDetail,
   });
 
-  // I6: Scope Containment, returnPolicy & Boundary Focus
+  // 6. focus-survives-close (normative-spec — NO evidence-free PASS)
   const uncontainedModals = openOverlays.filter((o) => o.modal && !o.contained);
-  let i6Status: AuditStatus;
-  let i6Detail: string;
+  let focusStatus: AuditStatus;
+  let focusDetail: string;
   if (observed.focusDroppedToBody || uncontainedModals.length) {
-    i6Status = "fail";
-    i6Detail = observed.focusDroppedToBody
-      ? "Dismissal/boundary operation dropped focus to document.body! Use createReturnPolicy / Reorder boundary handoff."
+    focusStatus = "fail";
+    focusDetail = observed.focusDroppedToBody
+      ? "Dismissal or boundary operation dropped focus to document.body."
       : `Open modal (${uncontainedModals.map((o) => o.id || o.tag).join(", ")}) lacks top-layer :modal or background [inert] containment.`;
   } else if (observed.focusReturnVerified) {
-    i6Status = "pass";
-    i6Detail =
-      "Probed close/boundary operations maintained modal containment and connected focus recovery.";
+    focusStatus = "pass";
+    focusDetail =
+      "Probed close operation maintained containment and returned focus to a connected control.";
   } else if (openOverlays.some((o) => o.modal && o.contained)) {
-    i6Status = "pass";
-    i6Detail =
-      "Open modal properly isolates background via :modal / [inert] (runtime returnPolicy not probed).";
+    focusStatus = "not-probed";
+    focusDetail =
+      "Open modal isolates background via :modal / [inert]; runtime focus recovery was not probed.";
   } else {
-    i6Status = "not-probed";
-    i6Detail =
-      "Focus returnPolicy & boundary handoff require behavioral probing (--probe).";
+    focusStatus = "not-probed";
+    focusDetail =
+      "Requires behavioral probing (`{ probe: true }`) to verify focus survival across close/boundary actions.";
   }
   results.push({
-    id: "I6",
-    title: "Scope Containment & returnPolicy",
-    status: i6Status,
-    detail: i6Detail,
+    id: "focus-survives-close",
+    title: "Modal containment and focus recovery",
+    category: "normative-spec",
+    scope: "behavioral",
+    status: focusStatus,
+    detail: focusDetail,
   });
 
-  // I7: Modality-Clean Input Boundaries (Adjust + Reorder + Hover parity)
-  const dmScan = scanDirectManipulationAndHover(stageEl);
-  let i7Status: AuditStatus = "pass";
-  let i7Detail =
-    "Static structural checks clean (no role='application', drag-only items, or pointer-only resize handles; IME runtime not probed).";
+  // 7. pointer-drag-parity (normative-spec, static scope only)
+  let parityStatus: AuditStatus = "pass";
+  let parityDetail =
+    "Static structural parity checks clean (no role='application', drag-only handles, or hover-only interactive reveals; IME composition requires live testing).";
   if (dmScan.structuralFailures.length) {
-    i7Status = "fail";
-    i7Detail = dmScan.structuralFailures.join(" | ");
+    parityStatus = "fail";
+    parityDetail = dmScan.structuralFailures.join(" | ");
   } else if (dmScan.hoverOnlyWarnings.length) {
-    i7Status = "warn";
-    i7Detail = dmScan.hoverOnlyWarnings.join(" | ");
+    parityStatus = "warn";
+    parityDetail = dmScan.hoverOnlyWarnings.join(" | ");
   }
   results.push({
-    id: "I7",
-    title: "Modality-Clean Input (WCAG 2.5.7 / IME)",
-    status: i7Status,
-    detail: i7Detail,
+    id: "pointer-drag-parity",
+    title: "Pointer, drag, and hover parity (static)",
+    category: "normative-spec",
+    scope: "static",
+    status: parityStatus,
+    detail: parityDetail,
   });
 
-  // I8: Attention Channel Separation & Hash Destination :focus (Q2)
-  const hashAudit = computeHashDestinationAudit(stageEl);
-  const i8Issues: string[] = [];
+  // 8. hash-target-visible (normative-spec)
+  const hashIssues: string[] = [];
   if (hashAudit.malformedFragments.length > 0) {
-    i8Issues.push(
+    hashIssues.push(
       `Malformed #hash fragment(s): #${hashAudit.malformedFragments.join(", #")}`,
     );
   }
   if (hashAudit.missingTargets.length > 0) {
-    i8Issues.push(
-      `Missing #hash destination target(s): #${hashAudit.missingTargets.join(", #")}`,
+    hashIssues.push(
+      `Missing #hash target(s): #${hashAudit.missingTargets.join(", #")}`,
     );
   }
   if (hashAudit.nonFocusableTargets.length > 0) {
-    i8Issues.push(
-      `Non-focusable #hash destination target(s): #${hashAudit.nonFocusableTargets.join(", #")} (add tabindex="-1")`,
+    hashIssues.push(
+      `Non-focusable #hash target(s): #${hashAudit.nonFocusableTargets.join(", #")} (add tabindex="-1")`,
     );
   }
-  if (hashAudit.missingFocusStyle.length > 0) {
-    i8Issues.push(
-      `Q2 warning: negative-tabindex #hash destination(s) (#${hashAudit.missingFocusStyle.join(", #")}) lack a visible :focus rule (Firefox/Chromium mouse jumps suppress :focus-visible)`,
+  if (hashAudit.missingArrivalStyle.length > 0) {
+    hashIssues.push(
+      `Negative-tabindex #hash target(s) (#${hashAudit.missingArrivalStyle.join(", #")}) lack visible :target, :target:focus, :focus-visible, or :focus styling`,
+    );
+  }
+  if (hashAudit.missingScrollMargin.length > 0) {
+    hashIssues.push(
+      `WCAG 2.4.11 advisory: #hash target(s) (#${hashAudit.missingScrollMargin.join(", #")}) lack scroll-margin-block-start under a fixed/sticky header`,
     );
   }
 
-  let i8Status: AuditStatus = "pass";
-  let i8Detail: string;
+  let hashStatus: AuditStatus = "pass";
+  let hashDetail: string;
   if (
     hashAudit.malformedFragments.length > 0 ||
     hashAudit.missingTargets.length > 0
   ) {
-    i8Status = "fail";
-    i8Detail = i8Issues.join(" | ");
+    hashStatus = "fail";
+    hashDetail = hashIssues.join(" | ");
   } else if (
     hashAudit.nonFocusableTargets.length > 0 ||
-    hashAudit.missingFocusStyle.length > 0
+    hashAudit.missingArrivalStyle.length > 0 ||
+    hashAudit.missingScrollMargin.length > 0
   ) {
-    i8Status = "warn";
-    i8Detail = i8Issues.join(" | ");
+    hashStatus = "warn";
+    hashDetail = hashIssues.join(" | ");
   } else if (hashAudit.linksChecked > 0) {
-    i8Detail = hashAudit.unverifiedDueToCors
-      ? `Checked ${hashAudit.linksChecked} local #hash destination(s) exist and are focusable; explicit :focus CSS rules could not be fully verified because one or more stylesheets were unreadable (CORS/file://).`
-      : `Verified ${hashAudit.linksChecked} local #hash destination(s) exist, are focusable, and declare a visible :focus indicator (runtime focus/selection/status separation not statically probed).`;
+    const gapNote =
+      hashAudit.focusVisibleOnlyAdvisories.length > 0
+        ? ` (engine-gap note: #${hashAudit.focusVisibleOnlyAdvisories.join(", #")} uses :focus-visible without :target/:focus; add :target for mouse hash arrival)`
+        : "";
+    hashDetail = hashAudit.unverifiedDueToCors
+      ? `Checked ${hashAudit.linksChecked} local #hash destination(s) exist and are focusable; arrival CSS could not be fully read due to cross-origin stylesheets.`
+      : `Verified ${hashAudit.linksChecked} local #hash destination(s) exist, are focusable, and declare visible arrival styling${gapNote}.`;
   } else {
-    i8Detail =
-      "No local #hash destination links present to check (runtime focus/selection/status channel separation not statically probed).";
+    hashDetail = "No local #hash destination links present to check.";
   }
-
   results.push({
-    id: "I8",
-    title: "Attention Channel Separation",
-    status: i8Status,
-    detail: i8Detail,
+    id: "hash-target-visible",
+    title: "Hash destination reachability and visible arrival",
+    category: "normative-spec",
+    scope: "static",
+    status: hashStatus,
+    detail: hashDetail,
   });
 
-  // I9: Reading-Order, Viewport & Two-Tier Target Separation (Q6)
-  const spacing = computeTargetSeparation(stageEl);
-  let i9Status: AuditStatus = "pass";
-  let i9Detail = `Two-tier target separation clean across ${spacing.totalStops} interactive stop(s) (0 overlaps, 0 WCAG 2.5.8 failures, 0 coarse advisories; DOM reading order and scroll-margin not statically measured).`;
+  // 9. target-size-minimum (normative-spec for hard fails, model-advisory for coarse warns)
+  let spacingStatus: AuditStatus = "pass";
+  let spacingDetail = `Target separation clean across ${spacing.totalStops} interactive stop(s) (0 overlaps, 0 WCAG 2.5.8 failures, 0 coarse advisories).`;
   const firstHard = spacing.hardFailures[0];
   const firstWarn = spacing.coarseWarnings[0];
   if (firstHard) {
-    i9Status = "fail";
-    i9Detail = `${spacing.hardFailures.length} hard target-separation violation(s): ${firstHard.label} (${firstHard.detail}).`;
+    spacingStatus = "fail";
+    spacingDetail = `${spacing.hardFailures.length} normative target-separation violation(s): ${firstHard.label} (${firstHard.detail}).`;
   } else if (firstWarn) {
-    i9Status = "warn";
-    i9Detail = `${spacing.coarseWarnings.length} coarse/visionOS (60pt/16pt) advisory warning(s): ${firstWarn.label} (${firstWarn.detail}).`;
+    spacingStatus = "warn";
+    spacingDetail = `${spacing.coarseWarnings.length} coarse-input advisory warning(s): ${firstWarn.label} (${firstWarn.detail}).`;
   }
   results.push({
-    id: "I9",
-    title: "Reading Order, Viewport & Target Spacing",
-    status: i9Status,
-    detail: i9Detail,
+    id: "target-size-minimum",
+    title: "Non-overlapping targets and WCAG 2.5.8 spacing",
+    category: firstHard
+      ? "normative-spec"
+      : firstWarn
+        ? "model-advisory"
+        : "normative-spec",
+    scope: "static",
+    status: spacingStatus,
+    detail: spacingDetail,
   });
 
-  // I10: Native-First & Observer Non-Interference
+  // 10. read-only-audit (axiomatic-policy — verified via live MutationObserver.takeRecords())
+  const mutated = observed.observerMutatedDom === true || observedMutations > 0;
+  let readOnlyStatus: AuditStatus;
+  let readOnlyDetail: string;
+  if (mutated) {
+    readOnlyStatus = "fail";
+    readOnlyDetail = `Audit mutated inspected DOM (${observedMutations} MutationObserver record(s)).`;
+  } else if (observerSupported || observed.observerMutatedDom === false) {
+    readOnlyStatus = "pass";
+    readOnlyDetail =
+      "Verified 0 DOM mutations via MutationObserver.takeRecords() during audit.";
+  } else {
+    readOnlyStatus = "not-probed";
+    readOnlyDetail =
+      "MutationObserver unavailable; non-mutation could not be verified.";
+  }
   results.push({
-    id: "I10",
-    title: "Native-First & Non-Invasive Observer",
-    status: observed.observerMutatedDom ? "fail" : "pass",
-    detail: observed.observerMutatedDom
-      ? "Observer mutated specimen DOM!"
-      : "Native HTML/CSS/Popover/Dialog lowered first; inverse observer verified read-only.",
+    id: "read-only-audit",
+    title: "Audit leaves inspected DOM untouched",
+    category: "axiomatic-policy",
+    scope: "static",
+    status: readOnlyStatus,
+    detail: readOnlyDetail,
   });
 
   return {
-    kernel,
+    surface,
     results,
     spacing,
     hashAudit,
-    switchStats: computeSwitchScanStats(stageEl),
+    switchStats,
+  };
+}
+
+/** Convert an `AuditSnapshotResult` into pure JSON with zero DOM handles. */
+export function serializeAuditSnapshot(
+  snapshot: AuditSnapshotResult,
+): SerializedAuditSnapshot {
+  const readOnly = snapshot.results.find((r) => r.id === "read-only-audit");
+  const domUnchanged =
+    readOnly?.status === "pass"
+      ? true
+      : readOnly?.status === "fail"
+        ? false
+        : null;
+
+  let pass = 0;
+  let warn = 0;
+  let fail = 0;
+  let notProbed = 0;
+  for (const r of snapshot.results) {
+    if (r.status === "pass") pass++;
+    else if (r.status === "warn") warn++;
+    else if (r.status === "fail") fail++;
+    else notProbed++;
+  }
+
+  return {
+    passed: fail === 0,
+    domUnchanged,
+    counts: {
+      stops: snapshot.surface.stops.length,
+      nonSemanticStops: snapshot.surface.stops.filter((s) => s.nonSemantic)
+        .length,
+      overlays: snapshot.surface.overlays.length,
+      regions: snapshot.surface.regions.length,
+      pass,
+      warn,
+      fail,
+      notProbed,
+    },
+    results: snapshot.results.map((r) => ({ ...r })),
+    hardFailures: snapshot.spacing.hardFailures.map((issue) => ({
+      tier: issue.tier,
+      category: issue.category,
+      type: issue.type,
+      label: issue.label,
+      detail: issue.detail,
+    })),
+    coarseWarnings: snapshot.spacing.coarseWarnings.map((issue) => ({
+      tier: issue.tier,
+      category: issue.category,
+      type: issue.type,
+      label: issue.label,
+      detail: issue.detail,
+    })),
+    hashAudit: snapshot.hashAudit,
+    switchStats: snapshot.switchStats,
+    stops: snapshot.surface.stops.map(({ el: _el, ...rest }) => rest),
+    overlays: snapshot.surface.overlays.map(({ el: _el, ...rest }) => rest),
+    regions: snapshot.surface.regions.map(({ el: _el, ...rest }) => rest),
   };
 }
