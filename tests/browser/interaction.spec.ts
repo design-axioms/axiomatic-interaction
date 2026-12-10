@@ -504,9 +504,15 @@ test.describe("Playwright Harness audit(page, opts)", () => {
   test("audit(page, { probe: true, probeClicks: true }) handles ID-less triggers, stacked dialogs, ID-less toggles, and built dist imports", async ({
     page,
   }) => {
-    // Exercise the emitted dist/index.js (with esbuild dist/chunks/ splitting)
-    const { audit: distAudit } =
-      await import("../../packages/interaction/dist/index.js");
+    // Exercise the emitted dist/index.js (with esbuild dist/chunks/ splitting).
+    // Resolve via runtime URL so `pnpm check` succeeds on a clean checkout before `pnpm build`.
+    const distEntryUrl = new URL(
+      "../../packages/interaction/dist/index.js",
+      import.meta.url,
+    ).href;
+    const { audit: distAudit } = (await import(
+      distEntryUrl
+    )) as typeof import("../../packages/interaction/index.js");
 
     // 1. Form submit button with aria-haspopup="dialog" precedes an ID-less safe popover trigger,
     //    plus an ID-less button that swaps its label on click without aria-pressed.
