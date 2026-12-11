@@ -4,11 +4,12 @@ export default function generateModalityStudy({
   repository,
 }: GeneratorContext): string {
   const md = loadDocsMarkdown(repository, "MODALITY-STUDY.md");
-  // Ensure dense citation links inside reference tables meet WCAG 2.5.8 (>= 24px target height)
-  // without multi-line inline bounding-box overlap across adjacent links.
+  // Ensure dense citation links inside prose and reference tables meet WCAG 2.5.8
+  // (>= 24px target height) without multi-line inline bounding-box overlap across
+  // adjacent links on Linux/macOS font metrics.
   const tableTargetCss = [
     "<style>",
-    ".prose table td a {",
+    ".prose p a, .prose li a, .prose blockquote a, .prose table td a {",
     "  display: inline-block;",
     "  min-block-size: 24px;",
     "  padding-block: 3px;",
