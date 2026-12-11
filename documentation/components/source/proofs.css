@@ -1,0 +1,630 @@
+/* Scoped styles for interactive pattern proofs in @design-axioms/interaction docs.
+ * Uses neutral @design-axioms/color surfaces (.surface-workspace, .surface-card,
+ * .surface-page, .surface-action) and solved status hues (.hue-success, .hue-error). */
+
+.axm-proof {
+  display: block;
+  margin-block: 1.5rem;
+  padding: 1.15rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.6rem;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+.axm-proof *,
+.axm-proof *::before,
+.axm-proof *::after {
+  box-sizing: border-box;
+}
+
+.axm-proof [hidden] {
+  display: none !important;
+}
+
+.axm-proof-header {
+  display: grid;
+  gap: 0.35rem;
+  margin-block-end: 0.9rem;
+}
+
+.axm-proof-kicker {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.axm-proof-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.axm-proof-lead {
+  margin: 0;
+  font-size: 0.9rem;
+  max-inline-size: 64ch;
+}
+
+.axm-proof-conditions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem 0.9rem;
+  margin-block: 0.85rem 1rem;
+}
+
+.axm-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.axm-nowrap {
+  white-space: nowrap;
+}
+
+/* Native full-hit-area <input type="radio"> segmented fieldset */
+.axm-proof fieldset.axm-radio-segmented {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.axm-seg-radio {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 36px;
+  padding: 0.25rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--axm-border-interactive, currentColor);
+  background: transparent;
+  color: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.axm-seg-radio input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.axm-seg-radio:hover {
+  border-color: currentColor;
+}
+
+.axm-seg-radio:has(input:checked) {
+  border: 2px solid currentColor;
+  font-weight: 650;
+  background: color-mix(in oklch, currentColor 9%, transparent);
+}
+
+.axm-seg-radio input[type="radio"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+/* Tactile hardware & platform gesture buttons */
+.axm-platform-pad,
+.axm-platform-gestures {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.axm-proof button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.axm-proof button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.axm-hw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-block-size: 36px;
+  padding: 0.25rem 0.72rem 0.25rem 0.5rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 550;
+  box-shadow: 0 2px 0 color-mix(in oklch, currentColor 18%, transparent);
+  transition:
+    transform 0.08s,
+    box-shadow 0.08s;
+  white-space: nowrap;
+}
+
+.axm-hw-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 color-mix(in oklch, currentColor 18%, transparent);
+}
+
+.axm-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 36px;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.35rem;
+  border-width: 1px;
+  border-style: solid;
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.axm-mini-btn[aria-pressed="true"],
+.axm-mini-btn[aria-selected="true"] {
+  border-width: 2px;
+  font-weight: 650;
+}
+
+.axm-mini-btn[aria-disabled="true"],
+.axm-mini-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.axm-keycap-face,
+.axm-inline-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font:
+    600 0.72rem/1.15 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  padding: 0.16rem 0.4rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.28rem;
+  box-shadow: 0 1.5px 0 color-mix(in oklch, currentColor 22%, transparent);
+}
+
+.axm-inline-kbd {
+  vertical-align: baseline;
+  padding: 0.06rem 0.32rem;
+  font-size: 0.78em;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.axm-hw-icon {
+  inline-size: 16px;
+  block-size: 16px;
+  flex-shrink: 0;
+}
+
+.axm-dpad-glyph {
+  inline-size: 20px;
+  block-size: 20px;
+  flex-shrink: 0;
+}
+
+.axm-dpad-pip {
+  fill: var(--axm-surface, Canvas);
+}
+
+.axm-xbox-b-cap,
+.axm-xbox-a-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  font:
+    700 0.72rem/1 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #ffffff;
+  box-shadow: inset 0 -1.5px 0 rgb(0 0 0 / 28%);
+  flex-shrink: 0;
+}
+
+.axm-xbox-b-cap {
+  background: oklch(
+    0.54 var(--axm-key-error-chroma, 0.2) var(--axm-key-error-hue, 25)
+  );
+}
+
+.axm-xbox-a-cap {
+  background: oklch(
+    0.5 var(--axm-key-success-chroma, 0.17) var(--axm-key-success-hue, 150)
+  );
+}
+
+.axm-dpad-cluster {
+  display: inline-flex;
+  align-items: stretch;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.4rem;
+  overflow: hidden;
+  box-shadow: 0 2px 0 color-mix(in oklch, currentColor 18%, transparent);
+}
+
+.axm-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-block-size: 36px;
+  padding: 0 0.65rem;
+  border: 0;
+  background: transparent;
+  font:
+    600 0.76rem/1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: nowrap;
+}
+
+.axm-tab-btn + .axm-tab-btn {
+  border-inline-start-width: 1px;
+  border-inline-start-style: solid;
+}
+
+.axm-tab-btn:hover {
+  background: color-mix(in oklch, currentColor 8%, transparent);
+}
+
+.axm-tab-btn:active {
+  background: color-mix(in oklch, currentColor 13%, transparent);
+}
+
+/* Problem vs. Solution 2-up comparison cards */
+.axm-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.axm-compare-card {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.55rem;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.axm-compare-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.4rem;
+}
+
+.axm-compare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  flex-wrap: wrap;
+}
+
+.axm-card-subhead {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.axm-proof-desc,
+.axm-mod-caption {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.axm-mono {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.axm-eyebrow {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.axm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.16rem 0.58rem;
+  border-radius: 999px;
+  border-width: 1px;
+  border-style: solid;
+  font:
+    600 0.72rem/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+/* Proof 3.2: Dismissal & CJK IME visual stage */
+.axm-dismiss-stage {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.45rem;
+  padding: 0.85rem 0.95rem;
+  min-block-size: 7.2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.axm-dismiss-dialog {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.axm-ime-field {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.35rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.84rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.axm-ime-comp {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.axm-ime-underline {
+  text-decoration: underline wavy currentColor;
+  text-underline-offset: 3px;
+  font-weight: 600;
+}
+
+.axm-ime-cand {
+  font-size: 0.74rem;
+  padding: 0.1rem 0.42rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.3rem;
+}
+
+.axm-dismiss-closed-msg {
+  margin: 0;
+  font-size: 0.84rem;
+  font-style: italic;
+}
+
+/* Proof 3.3: Explore vs. commit environment list */
+.axm-env-card {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.45rem;
+  padding: 0.85rem;
+}
+
+.axm-env-list {
+  display: grid;
+  gap: 0.55rem;
+  margin-block-start: 0.6rem;
+}
+
+.axm-env-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-block-size: 38px;
+  padding: 0.4rem 0.72rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.35rem;
+  font-size: 0.84rem;
+  text-align: start;
+}
+
+.axm-env-opt[aria-pressed="true"] {
+  border-width: 2px;
+  font-weight: 650;
+}
+
+.axm-env-opt[data-scan-focus="true"] {
+  outline: 2px dashed currentColor;
+  outline-offset: 2px;
+}
+
+/* Proof 3.4: Anchored popover & queue reorder list */
+.axm-anchored-card {
+  anchor-scope: --axm-proof-row;
+}
+
+.axm-anchor-row {
+  anchor-name: --axm-proof-row;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.axm-picker-popover {
+  margin: 0;
+  inset: auto;
+  position: fixed;
+  position-anchor: --axm-proof-row;
+  position-area: block-end span-inline-end;
+  margin-block-start: 0.45rem;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  padding: 0.8rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.5rem;
+  min-inline-size: min(17rem, calc(100vw - 2rem));
+  max-inline-size: min(24rem, calc(100vw - 2rem));
+  box-shadow: 0 12px 28px rgb(0 0 0 / 18%);
+}
+
+.axm-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-block-start: 0.6rem;
+}
+
+.axm-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.axm-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.6rem 0.8rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.45rem;
+  font-size: 0.85rem;
+}
+
+.axm-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+/* Coarse pointer expansion */
+@media (pointer: coarse) {
+  .axm-seg-radio,
+  .axm-hw-btn,
+  .axm-mini-btn,
+  .axm-tab-btn,
+  .axm-env-opt {
+    min-block-size: 44px;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .axm-proof,
+  .axm-proof *,
+  .axm-proof *::before,
+  .axm-proof *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .axm-hw-btn:active {
+    transform: none;
+  }
+}
+
+/* Windows High Contrast / Forced Colors */
+@media (forced-colors: active) {
+  .axm-proof,
+  .axm-compare-card,
+  .axm-dismiss-stage,
+  .axm-env-card,
+  .axm-picker-popover,
+  .axm-queue-item,
+  .axm-keycap-face,
+  .axm-inline-kbd,
+  .axm-dpad-cluster {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .axm-badge {
+    border: 1px solid CanvasText;
+  }
+
+  .axm-badge-pass {
+    border: 2px solid Highlight;
+  }
+
+  .axm-badge-fail {
+    border: 2px dashed CanvasText;
+  }
+
+  .axm-seg-radio:has(input:checked) {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .axm-mini-btn[aria-disabled="true"],
+  .axm-mini-btn:disabled {
+    opacity: 1;
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .axm-dpad-pip {
+    fill: Canvas;
+  }
+
+  .axm-xbox-b-cap,
+  .axm-xbox-a-cap {
+    border: 1px solid CanvasText;
+  }
+
+  .axm-env-opt[data-scan-focus="true"],
+  .axm-proof button:focus-visible,
+  .axm-seg-radio input[type="radio"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

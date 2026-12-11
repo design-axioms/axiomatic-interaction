@@ -12,21 +12,26 @@
   "packageManager": "pnpm@10.26.2",
   "scripts": {
     "build": "pnpm --filter @design-axioms/interaction build",
+    "docs:components:build": "node scripts/build-docs-components.ts",
+    "docs:build": "pnpm docs:components:build && typebook build . --out .docs-site --fixed-sources && pnpm layer2:build && node -e \"import('node:fs').then((fs) => { fs.rmSync('.docs-site/rig', { recursive: true, force: true }); fs.cpSync('layer2/dist', '.docs-site/rig', { recursive: true }); })\"",
+    "docs:serve": "typebook serve .docs-site --port 4328",
     "layer2:build": "node -e \"import('node:fs').then((fs) => { fs.rmSync('layer2/dist', { recursive: true, force: true }); fs.mkdirSync('layer2/dist', { recursive: true }); fs.copyFileSync('layer2/index.html', 'layer2/dist/index.html'); fs.copyFileSync('layer2/styles.css', 'layer2/dist/styles.css'); })\" && esbuild layer2/src/rig.ts --bundle --format=iife --target=es2024 --outfile=layer2/dist/rig.js",
     "layer2:serve": "pnpm layer2:build && node layer2/serve.ts",
     "check": "tsc -p tsconfig.json && tsc -p packages/interaction/tsconfig.json --noEmit",
-    "format": "prettier --ignore-path .prettierignore --write \"packages/interaction/*.{ts,json}\" \"bin/*.ts\" \"layer2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" \"tests/browser/**/*.html\" playwright.config.ts package.json tsconfig.json",
-    "format:check": "prettier --ignore-path .prettierignore --check \"packages/interaction/*.{ts,json}\" \"bin/*.ts\" \"layer2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" \"tests/browser/**/*.html\" playwright.config.ts package.json tsconfig.json",
+    "format": "prettier --ignore-path .prettierignore --write \"packages/interaction/*.{ts,json}\" \"bin/*.ts\" \"documentation/*.json\" \"documentation/components/source/*.{ts,css}\" \"documentation/generators/*.ts\" \"layer2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" \"tests/browser/**/*.html\" playwright.config.ts package.json tsconfig.json",
+    "format:check": "prettier --ignore-path .prettierignore --check \"packages/interaction/*.{ts,json}\" \"bin/*.ts\" \"documentation/*.json\" \"documentation/components/source/*.{ts,css}\" \"documentation/generators/*.ts\" \"layer2/**/*.ts\" \"scripts/**/*.ts\" \"tests/**/*.ts\" \"tests/browser/**/*.html\" playwright.config.ts package.json tsconfig.json",
     "test": "node --test \"tests/*.test.ts\"",
-    "test:browser": "pnpm build && pnpm layer2:build && playwright test",
+    "test:browser": "pnpm build && pnpm docs:build && playwright test",
     "audit:url": "pnpm build && node bin/audit-url.ts",
     "verify": "pnpm check && pnpm format:check && pnpm build && pnpm test"
   },
   "devDependencies": {
+    "@design-axioms/color": "0.1.0-alpha.2",
     "@playwright/test": "1.64.0",
     "@types/node": "24.19.2",
     "esbuild": "0.28.2",
     "prettier": "3.10.1",
+    "typebook-docs": "0.1.0-alpha.0",
     "typescript": "7.0.2"
   },
   "pnpm": {

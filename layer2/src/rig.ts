@@ -266,13 +266,16 @@ function recoverFocusAfterClose(
 ): HTMLElement | null {
   const active = document.activeElement;
   // Never steal focus away if native close, light-dismiss, or subsequent user
-  // navigation already placed focus on a connected control outside the overlay.
+  // navigation already placed focus on a real connected control outside the overlay.
+  // Ignore non-interactive landmark wrappers (.station-card / #stations-root) where
+  // macOS WebKit mouse-clicks on buttons can land before showModal().
   if (
     active instanceof HTMLElement &&
     active !== document.body &&
     active !== document.documentElement &&
     active.isConnected &&
-    !overlay.contains(active)
+    !overlay.contains(active) &&
+    !active.matches(".station-card, #stations-root")
   ) {
     return active === invoker ? invoker : null;
   }
@@ -456,6 +459,29 @@ function wireReorderList(
       listEl.removeEventListener("pointercancel", finishDrag);
     },
   };
+}
+
+function isLocalWriteBackOrigin(loc: Location = window.location): boolean {
+  if (loc.protocol !== "http:") return false;
+  if (/\/rig(?:\/|$)/.test(loc.pathname)) return false;
+  const host = loc.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host.endsWith(".local")
+  ) {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  const m172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
 }
 
 function initRig(): void {
@@ -777,6 +803,20 @@ function initRig(): void {
     }
   }
 
+  const saveReportBtn = byId<HTMLButtonElement>("save-report-btn");
+  const saveReportBtnBottom = byId<HTMLButtonElement>("save-report-btn-bottom");
+  const hostWriteBackAvailable = isLocalWriteBackOrigin();
+  if (!hostWriteBackAvailable) {
+    for (const btn of [saveReportBtn, saveReportBtnBottom]) {
+      btn.disabled = true;
+      btn.textContent = "Save Report (local pnpm layer2:serve only)";
+      btn.title =
+        "Host write-back requires running local pnpm layer2:serve. Use Copy Markdown on hosted or static previews.";
+    }
+    saveReportStatusEl.textContent =
+      "Static / hosted preview: Copy Markdown is live. Host write-back requires local pnpm layer2:serve.";
+  }
+
   byId<HTMLButtonElement>("copy-report-btn").addEventListener("click", () => {
     void copyMarkdownReport();
   });
@@ -786,15 +826,14 @@ function initRig(): void {
       void copyMarkdownReport();
     },
   );
-  byId<HTMLButtonElement>("save-report-btn").addEventListener("click", () => {
+  saveReportBtn.addEventListener("click", () => {
+    if (!hostWriteBackAvailable) return;
     void saveReportToHost();
   });
-  byId<HTMLButtonElement>("save-report-btn-bottom").addEventListener(
-    "click",
-    () => {
-      void saveReportToHost();
-    },
-  );
+  saveReportBtnBottom.addEventListener("click", () => {
+    if (!hostWriteBackAvailable) return;
+    void saveReportToHost();
+  });
 
   // --- Per-Station Recorders (keyed per active platform profile) ---
   function syncStationBadge(stationId: StationId): void {

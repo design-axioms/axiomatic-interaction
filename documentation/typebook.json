@@ -1,0 +1,15 @@
+{
+  "name": "Axiomatic Interaction",
+  "packageRoot": "..",
+  "typedoc": "typedoc.json",
+  "onboarding": "chapters.json",
+  "githubRepository": "design-axioms/axiomatic-interaction",
+  "documentationRoots": [
+    {
+      "path": "documentation/guides",
+      "section": "getting-started",
+      "label": "Guides",
+      "page": "getting-started/index.html"
+    }
+  ]
+}

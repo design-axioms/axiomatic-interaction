@@ -21,7 +21,9 @@ Pillar 3 of Axiomatic — **Web-Native Interaction Semantics**, independent peer
 ```bash
 pnpm install
 pnpm verify          # typecheck + prettier check + build + Node unit tests
-pnpm test:browser    # Playwright suite across Chromium, Firefox, WebKit
+pnpm docs:build      # Build Typebook docs + interactive proofs + isolated rig into .docs-site/
+pnpm docs:serve      # Serve built Typebook docs on http://localhost:4328/
+pnpm test:browser    # Build package + docs/rig and run Playwright suite across Chromium, Firefox, WebKit
 pnpm audit:url <url> # Layer 1a read-only audit (--browser=all, --probe for Layer 1b)
 pnpm layer2:build    # Build standalone static Layer 2 rig into layer2/dist/
 pnpm layer2:serve    # Build and serve Layer 2 rig on 0.0.0.0:4339 (prints LAN URLs)

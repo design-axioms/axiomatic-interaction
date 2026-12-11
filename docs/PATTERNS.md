@@ -252,7 +252,37 @@ list.addEventListener("click", (event) => {
 
 ---
 
-## 6. Lossless Mode Switchers (Styled `<input type="radio">`)
+## 6. Exploration vs. Commitment (Activate on Click / Enter, Never `focus`)
+
+With a mouse, eyes scan options for free and only a click commits. With a keyboard, screen reader, D-pad, or Switch Control, **moving focus is how you look around**. Never bind selection, navigation, or live query switches to `focus` — wait for explicit activation (`click`, which unifies mouse click, keyboard `Enter`/`Space`, Switch Control select, and Xbox **A**):
+
+```html
+<div role="group" aria-label="Query target">
+  <button type="button" data-env="Production" aria-pressed="true">Production</button>
+  <button type="button" data-env="Staging" aria-pressed="false">Staging</button>
+  <button type="button" data-env="Preview" aria-pressed="false">Preview</button>
+</div>
+```
+
+```ts
+// Only commit on explicit activation — never on `focus` or `focusin`.
+group.addEventListener("click", (event) => {
+  const btn = (event.target as Element | null)?.closest<HTMLButtonElement>(
+    "button[data-env]",
+  );
+  if (!btn) return;
+  for (const option of group.querySelectorAll<HTMLButtonElement>("button[data-env]")) {
+    option.setAttribute("aria-pressed", String(option === btn));
+  }
+  switchEnvironment(btn.dataset.env!);
+});
+```
+
+*(Note: Native `<input type="radio">` groups are explicitly exempt under WCAG 3.2.2 because browsers natively move selection with arrow keys inside radio groups — use radios for local form/mode toggles as in §7, and explicit activation buttons when switching triggers a heavy side effect or remote query.)*
+
+---
+
+## 7. Lossless Mode Switchers (Styled `<input type="radio">`)
 
 When switching between mutually exclusive visual modes (for example, Light / Dark or Mouse / Keyboard / Touch), use a native `<fieldset>` of `<input type="radio">` controls with full-hit-area styling instead of re-implementing `role="radiogroup"` or `aria-pressed` button groups:
 
@@ -324,7 +354,7 @@ window.addEventListener("pageshow", () => {
 
 ---
 
-## 7. In-Page `#hash` Arrival Styling
+## 8. In-Page `#hash` Arrival Styling
 
 Make in-page `#hash` targets focusable with `tabindex="-1"`, style arrival with `:target` and `:focus-visible` (plus `:target:focus`), and set `scroll-margin-block-start` whenever a fixed or sticky top header could obscure the destination (WCAG 2.4.11):
 
