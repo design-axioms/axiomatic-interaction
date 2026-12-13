@@ -282,11 +282,7 @@ export interface AuditSurface {
 export interface SpacingIssue {
   readonly tier: "hard-fail" | "coarse-warn";
   readonly category: "normative-spec" | "model-advisory";
-  readonly type:
-    | "overlap"
-    | "wcag-258"
-    | "small-target"
-    | "crowded-pair";
+  readonly type: "overlap" | "wcag-258" | "small-target" | "crowded-pair";
   readonly el: HTMLElement;
   readonly label: string;
   readonly detail: string;
