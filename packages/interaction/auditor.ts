@@ -286,8 +286,7 @@ export interface SpacingIssue {
     | "overlap"
     | "wcag-258"
     | "small-target"
-    | "crowded-pair"
-    | "tight-attachment";
+    | "crowded-pair";
   readonly el: HTMLElement;
   readonly label: string;
   readonly detail: string;
@@ -1015,7 +1014,24 @@ export function computeTargetSeparation(
         Math.max(a.rect.top - b.rect.bottom, b.rect.top - a.rect.bottom),
       );
       const edgeGap = Math.hypot(horizGap, vertGap);
-      if (!aProse && !isProseInlineAnchor(b.el) && dist < 56 && edgeGap < 12) {
+      // Two adjacent, non-overlapping, vertically stacked single-action rows whose
+      // actual clickable targets each span >= 44x44 CSS px meet both WCAG 2.5.8
+      // and 2.5.5 at 0px gap (e.g., divided list rows / menu items).
+      const isFullRowPair =
+        horizGap === 0 &&
+        a.rect.width >= 44 &&
+        a.rect.height >= 44 &&
+        b.rect.width >= 44 &&
+        b.rect.height >= 44 &&
+        Math.abs(a.rect.left - b.rect.left) <= 2 &&
+        Math.abs(a.rect.right - b.rect.right) <= 2;
+      if (
+        !aProse &&
+        !isProseInlineAnchor(b.el) &&
+        !isFullRowPair &&
+        dist < 56 &&
+        edgeGap < 12
+      ) {
         coarseWarnings.push({
           tier: "coarse-warn",
           category: "model-advisory",
@@ -1025,25 +1041,6 @@ export function computeTargetSeparation(
           detail: `center distance ${Math.round(dist)}px (< 56px), edge gap ${Math.round(edgeGap)}px (< 12px); visionOS HIG recommends 60pt / 16pt separation`,
         });
       }
-    }
-  }
-
-  for (const tightEl of stageEl.querySelectorAll(
-    "[data-axm-attachment='tight']",
-  )) {
-    if (!isElementVisible(tightEl)) continue;
-    const childStops = focusable.filter((s) => tightEl.contains(s.el));
-    const firstChild = childStops[0];
-    if (childStops.length >= 2 && firstChild) {
-      coarseWarnings.push({
-        tier: "coarse-warn",
-        category: "model-advisory",
-        type: "tight-attachment",
-        el: firstChild.el,
-        label: `data-axm-attachment="tight" (${childStops.length} interactive controls)`,
-        detail:
-          "Tight layout attachment (0.5x --axm-space) compresses spacing between interactive siblings for coarse gaze/touch.",
-      });
     }
   }
 
