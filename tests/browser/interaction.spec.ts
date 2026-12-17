@@ -163,6 +163,100 @@ test.describe("Layer 1a Static Auditor", () => {
     expect(byId["pointer-drag-parity"]?.detail).toContain("Pointer-capture");
   });
 
+  test("deduplicates inherited resize cursors and accepts composite scrub rails containing a native <input type='range'>", async ({
+    page,
+  }) => {
+    await loadAuditor(page);
+
+    // 1. A timeline rail with `cursor: ew-resize`, nested decorative ticks, and
+    //    a visible native `<input type="range">` parity control must PASS.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <div id="rail" role="group" aria-label="Timeline" style="cursor: ew-resize; touch-action: none; width: 320px; height: 80px; position: relative;">
+          <input id="scrub" type="range" aria-label="Playhead" min="0" max="100" value="25" style="width: 320px; height: 24px;" />
+          <div id="scale"><span>0s</span><span>1s</span><span>2s</span></div>
+          <div id="lanes"><div></div><div></div></div>
+        </div>
+      `;
+    });
+    const passOut = await runAudit(page);
+    expect(passOut.byId["pointer-drag-parity"]?.status).toBe("pass");
+
+    // 2. A pointer-only resize container with NO range/slider parity must FAIL
+    //    once (at the cursor origin), NOT once per decorative child span.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <div id="bad-rail" style="cursor: ew-resize; width: 200px; height: 40px;">
+          <span>0s</span><span>1s</span><span>2s</span>
+        </div>
+      `;
+    });
+    const failOut = await runAudit(page);
+    expect(failOut.byId["pointer-drag-parity"]?.status).toBe("fail");
+    expect(
+      failOut.byId["pointer-drag-parity"]?.detail.split(" | ").length,
+    ).toBe(1);
+
+    // 3. A horizontal draggable strip with wrapper divs per item and discrete
+    //    Move Left / Move Right buttons passes without repeating per wrapper.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <nav aria-label="Sequence" style="display: flex; gap: 16px;">
+          <div>
+            <button type="button" draggable="true">Clip 1</button>
+            <button type="button" aria-label="Move Clip 1 right">→</button>
+          </div>
+          <div>
+            <button type="button" draggable="true">Clip 2</button>
+            <button type="button" aria-label="Move Clip 2 left">←</button>
+          </div>
+        </nav>
+      `;
+    });
+    const reorderOut = await runAudit(page);
+    expect(reorderOut.byId["pointer-drag-parity"]?.status).toBe("pass");
+
+    // 4. Non-keyboard-reachable range input (`tabindex="-1"`) must NOT satisfy
+    //    resize parity, and a `<section style="cursor: ew-resize">` origin must
+    //    still be flagged (not suppressed by unscanned-ancestor deduplication).
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <section style="cursor: ew-resize; width: 200px; height: 40px;">
+          <input type="range" aria-label="Unreachable scrub" tabindex="-1" min="0" max="100" value="50" />
+          <div>Drag to resize</div>
+        </section>
+      `;
+    });
+    const unreachableRangeOut = await runAudit(page);
+    expect(unreachableRangeOut.byId["pointer-drag-parity"]?.status).toBe(
+      "fail",
+    );
+
+    // 5. Draggable items inside a scoped audit subtree must NOT borrow an
+    //    unrelated "Move" button from an ancestor `<nav>` outside `stageEl`.
+    const scopedOut = await page.evaluate(() => {
+      const root = document.getElementById("fixture-root")!;
+      root.innerHTML = `
+        <nav aria-label="Outer nav">
+          <button type="button">Move elsewhere</button>
+          <div id="scoped-stage">
+            <button type="button" draggable="true">Isolated clip</button>
+          </div>
+        </nav>
+      `;
+      const api = (
+        window as unknown as {
+          __axmAuditor: {
+            auditSnapshot(el: Element): { results: RawAuditItem[] };
+          };
+        }
+      ).__axmAuditor;
+      const snap = api.auditSnapshot(document.getElementById("scoped-stage")!);
+      return snap.results.find((r) => r.id === "pointer-drag-parity");
+    });
+    expect(scopedOut?.status).toBe("fail");
+  });
+
   test("treats :focus-visible-only on tabindex=-1 as engine-gap note rather than warn, scans adoptedStyleSheets, and flags missing scroll-margin under sticky headers", async ({
     page,
   }) => {

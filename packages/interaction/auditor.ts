@@ -1867,7 +1867,8 @@ function scanDirectManipulationAndHover(
   const hoverOnlyWarnings: string[] = [];
   const doc = stageEl.ownerDocument;
   const view = doc.defaultView;
-  const moveLabelRe = /\b(move|reorder|earlier|later|swap|up|down)\b/i;
+  const moveLabelRe =
+    /\b(move|reorder|earlier|later|swap|up|down|left|right|previous|next)\b/i;
 
   // 1. role="application" in document UI
   for (const appEl of stageEl.querySelectorAll("[role='application']")) {
@@ -1884,7 +1885,15 @@ function scanDirectManipulationAndHover(
     if (!isElementVisible(item)) continue;
     const tag = item.tagName.toLowerCase();
     if (tag === "img" || tag === "a") continue;
-    const container = item.parentElement ?? stageEl;
+    const listContainer = item.closest(
+      "ul, ol, nav, [role='list'], [role='listbox']",
+    );
+    const container =
+      listContainer && stageEl.contains(listContainer)
+        ? listContainer
+        : item.parentElement && stageEl.contains(item.parentElement)
+          ? item.parentElement
+          : stageEl;
     if (checkedDraggableContainers.has(container)) continue;
     checkedDraggableContainers.add(container);
 
@@ -1895,6 +1904,8 @@ function scanDirectManipulationAndHover(
       (b) =>
         b.hasAttribute("data-reorder-up") ||
         b.hasAttribute("data-reorder-down") ||
+        b.hasAttribute("data-reorder-left") ||
+        b.hasAttribute("data-reorder-right") ||
         moveLabelRe.test(getAccessibleName(b)),
     );
     if (!hasMoveButtons) {
@@ -1941,15 +1952,59 @@ function scanDirectManipulationAndHover(
 
   // 4. Non-interactive elements using resize cursors or pointer-capture drag handles
   if (view) {
-    for (const el of stageEl.querySelectorAll(
-      "div, span, [data-drag-handle]",
-    )) {
+    const isKeyboardReachable = (el: Element): boolean => {
+      if (isNativelyDisabled(el)) return false;
+      const parsedTi = parseTabIndex(el.getAttribute("tabindex"));
+      const elTag = el.tagName.toLowerCase();
+      if (elTag === "input" || elTag === "button") {
+        return parsedTi === null || parsedTi >= 0;
+      }
+      return parsedTi !== null && parsedTi >= 0;
+    };
+
+    const hasVisibleRangeOrSliderParity = (root: Element): boolean =>
+      [
+        ...root.querySelectorAll(
+          "input[type='range'], [role='slider'], [role='separator'][tabindex]",
+        ),
+      ].some((c) => isElementVisible(c) && isKeyboardReachable(c));
+
+    // Track resize-cursor origins that have actually been evaluated so
+    // descendants inheriting `cursor: ew-resize` from an audited origin are
+    // deduplicated without suppressing unhandled origins (e.g. `<section>` or `stageEl`).
+    const auditedResizeOrigins = new Set<Element>();
+
+    const hasAuditedResizeOriginAncestor = (
+      el: Element,
+      cursor: string,
+    ): boolean => {
+      let anc = el.parentElement;
+      while (anc && stageEl.contains(anc)) {
+        const ancCursor = view.getComputedStyle(anc).cursor;
+        if (ancCursor === cursor) {
+          if (auditedResizeOrigins.has(anc)) return true;
+        } else if (ancCursor !== "auto") {
+          break;
+        }
+        anc = anc.parentElement;
+      }
+      return false;
+    };
+
+    const candidates: Element[] = [
+      stageEl,
+      ...stageEl.querySelectorAll(
+        "div, span, section, aside, article, main, nav, [data-drag-handle]",
+      ),
+    ];
+
+    for (const el of candidates) {
       if (!isElementVisible(el)) continue;
       const tag = el.tagName.toLowerCase();
       if (tag === "canvas" || tag === "input" || tag === "svg") continue;
       const role = getEffectiveRole(el);
       const isFocusableSplitter =
-        role === "separator" && el.hasAttribute("tabindex");
+        role === "separator" && isKeyboardReachable(el);
       if (
         (INTERACTIVE_ROLES.has(role) && role !== "separator") ||
         isFocusableSplitter ||
@@ -1959,6 +2014,16 @@ function scanDirectManipulationAndHover(
       }
       const style = view.getComputedStyle(el);
       if (RESIZE_CURSORS.has(style.cursor)) {
+        if (hasAuditedResizeOriginAncestor(el, style.cursor)) {
+          continue;
+        }
+        auditedResizeOrigins.add(el);
+        // A composite scrub/resize rail (e.g. a timeline with a keyboard-
+        // reachable native `<input type="range">` scrub control inside it)
+        // already supplies slider parity — don't flag it as pointer-only.
+        if (hasVisibleRangeOrSliderParity(el)) {
+          continue;
+        }
         structuralFailures.push(
           `Pointer-only resize handle (<${tag} style="cursor: ${style.cursor}">) without native <input type="range"> or role="slider" keyboard parity`,
         );
@@ -1982,6 +2047,8 @@ function scanDirectManipulationAndHover(
               b.getAttribute("role") === "slider" ||
               b.hasAttribute("data-reorder-up") ||
               b.hasAttribute("data-reorder-down") ||
+              b.hasAttribute("data-reorder-left") ||
+              b.hasAttribute("data-reorder-right") ||
               moveLabelRe.test(getAccessibleName(b))),
         );
         if (!hasParity) {
