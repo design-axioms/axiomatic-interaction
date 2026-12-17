@@ -46,6 +46,64 @@ function getLogcatTail(lines = 40): string {
   }
 }
 
+function getWindowAndInputSummary(): Record<string, string> {
+  const summary: Record<string, string> = {};
+  try {
+    const win = adb(["shell", "dumpsys", "window", "windows"]);
+    const interesting = win
+      .split("\n")
+      .filter((line) =>
+        /mCurrentFocus|mFocusedApp|Window #|isOnScreen|isVisible|ModalDialog|Popup|Chrome/.test(
+          line,
+        ),
+      )
+      .slice(0, 35)
+      .join("\n");
+    summary.windows = interesting;
+  } catch {
+    summary.windows = "(dumpsys window unavailable)";
+  }
+  try {
+    const inp = adb(["shell", "dumpsys", "input"]);
+    const idx = inp.indexOf("Input Dispatcher State:");
+    const slice = idx >= 0 ? inp.slice(idx) : inp;
+    summary.inputDispatcher = slice
+      .split("\n")
+      .filter((line) =>
+        /FocusedWindow|FocusedApplication|InboundQueue|OutboundQueue|KeyEvent|BACK|Drop|Pending|TouchedWindow/.test(
+          line,
+        ),
+      )
+      .slice(0, 30)
+      .join("\n");
+  } catch {
+    summary.inputDispatcher = "(dumpsys input unavailable)";
+  }
+  try {
+    const ui = adb([
+      "shell",
+      "uiautomator dump /sdcard/axm-ui.xml >/dev/null 2>&1 && cat /sdcard/axm-ui.xml",
+    ]);
+    // Extract compact node summaries (package, class, text, content-desc)
+    const nodes = [...ui.matchAll(/<node\b[^>]*>/g)]
+      .map((m) => {
+        const tag = m[0];
+        const pkg = /package="([^"]*)"/.exec(tag)?.[1] ?? "";
+        const text = /text="([^"]*)"/.exec(tag)?.[1] ?? "";
+        const desc = /content-desc="([^"]*)"/.exec(tag)?.[1] ?? "";
+        const cls = /class="([^"]*)"/.exec(tag)?.[1]?.split(".").pop() ?? "";
+        if (!text && !desc) return "";
+        return `${pkg}:${cls}(text=${JSON.stringify(text)}, desc=${JSON.stringify(desc)})`;
+      })
+      .filter(Boolean)
+      .slice(0, 25);
+    summary.uiNodes = nodes.join(" | ");
+  } catch {
+    summary.uiNodes = "(uiautomator unavailable)";
+  }
+  return summary;
+}
+
 async function pollUntil<T>(
   predicate: () => Promise<T | null>,
   options: { readonly timeoutMs: number; readonly intervalMs?: number },
@@ -115,6 +173,10 @@ async function logFailureDiagnostics(
   const diag = await collectDiagnostics(page, contextLabel);
   console.error(`[android-back-smoke:diag] ${JSON.stringify(diag, null, 2)}`);
   if (includeLogcat) {
+    const osState = getWindowAndInputSummary();
+    console.error(
+      `[android-back-smoke:os]\n${JSON.stringify(osState, null, 2)}`,
+    );
     console.error(`[android-back-smoke:logcat]\n${getLogcatTail(40)}`);
   }
 }
@@ -147,8 +209,13 @@ async function main(): Promise<void> {
   try {
     adb(["reverse", `tcp:${port}`, `tcp:${port}`]);
 
-    // Pre-grant POST_NOTIFICATIONS so Android 13–16 does not pop a system
-    // permission dialog over Chrome on first launch (which would swallow Back #1).
+    // Pre-grant POST_NOTIFICATIONS and suppress system ANR/crash dialogs so
+    // background emulator apps cannot steal focus during KEYCODE_BACK tests.
+    try {
+      adb(["shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
+    } catch {
+      // Ignore if setting cannot be applied
+    }
     try {
       adb([
         "shell",
@@ -160,6 +227,22 @@ async function main(): Promise<void> {
     } catch {
       // Ignore if permission is not declared or already granted
     }
+
+    // Wait until Android's input service is registered and Chrome can receive
+    // key events reliably (reactivecircus/android-emulator-runner exits boot
+    // check as soon as sys.boot_completed=1, before InputManagerService /
+    // BOOT_COMPLETED broadcasts finish settling).
+    await pollUntil(
+      async () => {
+        try {
+          const svc = adb(["shell", "service", "check", "input"]);
+          return svc.includes("found") ? svc : null;
+        } catch {
+          return null;
+        }
+      },
+      { timeoutMs: 10000, intervalMs: 250 },
+    );
 
     const devices = await android.devices();
     const firstDevice = devices[0];
@@ -351,9 +434,9 @@ async function main(): Promise<void> {
           } catch {
             opened = false;
           }
-          // Wait one animation frame after the overlay becomes visible so
-          // Android Chrome's CloseWatcher / top-layer back-stack registration
-          // commits before KEYCODE_BACK arrives.
+          // Wait for Chrome's user-activation + CloseWatcher IPC to settle
+          // before injecting OS-level KEYCODE_BACK.
+          const preBackTs = new Date().toISOString();
           if (opened) {
             await page.evaluate(
               () =>
@@ -362,7 +445,19 @@ async function main(): Promise<void> {
                 ),
             );
           }
-          await device.shell("input keyevent 4");
+          const preBackFocus = getFocusedWindow();
+          console.log(
+            `[android-back-smoke] [${spec.name}] sending KEYCODE_BACK at ${preBackTs} (opened=${opened}, focus=${preBackFocus})`,
+          );
+          const keyOut = (await device.shell("input keyevent 4"))
+            .toString("utf8")
+            .trim();
+          const postBackFocus = getFocusedWindow();
+          if (keyOut || postBackFocus !== preBackFocus) {
+            console.log(
+              `[android-back-smoke] [${spec.name}] keyevent out=${JSON.stringify(keyOut)} postFocus=${postBackFocus}`,
+            );
+          }
           const { dismissed, navigatedAway, elapsedMs } =
             await waitForBackOutcome(spec.overlaySelector, 4000);
           if (!opened || !dismissed) {
