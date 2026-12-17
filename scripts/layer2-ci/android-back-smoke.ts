@@ -254,11 +254,13 @@ async function main(): Promise<void> {
     const context = await device.launchBrowser();
 
     try {
-      const existingPage = await pollUntil(
-        async () => context.pages()[0] ?? null,
-        { timeoutMs: 3000, intervalMs: 100 },
-      );
-      const page = existingPage ?? (await context.newPage());
+      // Wait for Chrome's initial tab + Android BackPressManager / predictive-back
+      // callback registration to settle before using the tab. Opening a fresh
+      // tab (rather than Playwright's `am start -a ACTION_VIEW -d about:blank`
+      // external-app intent tab) avoids Chrome's FROM_EXTERNAL_APP minimize-on-back
+      // path, and establishing a real user-initiated link navigation gives
+      // Chrome's TabHistory / OnBackInvokedDispatcher a valid back-stack entry.
+      const page = await context.newPage();
 
       // Dismiss any Android OS system dialog covering Chrome during cold boot
       for (let i = 0; i < 2; i++) {
@@ -281,10 +283,24 @@ async function main(): Promise<void> {
       }
 
       async function navigateToRig(): Promise<void> {
-        // Establish a real 2-entry history stack (`prevUrl` -> `rigUrl`) so an
-        // unhandled KEYCODE_BACK navigates back cleanly rather than closing the tab.
+        // Establish a real 2-entry history stack (`prevUrl` -> `rigUrl`) via
+        // an actual link click on `prevUrl` so Chrome Android registers a real
+        // user-activated back-history entry with `OnBackInvokedDispatcher`
+        // (and never falls through to `moveTaskToBack` / NexusLauncher on API 36).
         await page.goto(prevUrl, { waitUntil: "domcontentloaded" });
-        await page.goto(rigUrl, { waitUntil: "domcontentloaded" });
+        await page.evaluate((targetUrl: string) => {
+          const a = document.createElement("a");
+          a.id = "__axm_seed_nav";
+          a.href = targetUrl;
+          a.textContent = "Enter Layer 2 Rig";
+          a.style.cssText =
+            "position:fixed;top:16px;left:16px;z-index:99999;padding:16px;background:#000;color:#fff;";
+          document.body.prepend(a);
+        }, rigUrl);
+        await Promise.all([
+          page.waitForURL(rigUrl, { waitUntil: "domcontentloaded" }),
+          page.locator("#__axm_seed_nav").click(),
+        ]);
         // Wait for rig.js (`defer`) to finish initial render and self-audit.
         await page.waitForFunction(
           () => {
