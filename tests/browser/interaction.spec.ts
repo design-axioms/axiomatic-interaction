@@ -163,6 +163,60 @@ test.describe("Layer 1a Static Auditor", () => {
     expect(byId["pointer-drag-parity"]?.detail).toContain("Pointer-capture");
   });
 
+  test("deduplicates inherited resize cursors and accepts composite scrub rails containing a native <input type='range'>", async ({
+    page,
+  }) => {
+    await loadAuditor(page);
+
+    // 1. A timeline rail with `cursor: ew-resize`, nested decorative ticks, and
+    //    a visible native `<input type="range">` parity control must PASS.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <div id="rail" role="group" aria-label="Timeline" style="cursor: ew-resize; touch-action: none; width: 320px; height: 80px; position: relative;">
+          <input id="scrub" type="range" aria-label="Playhead" min="0" max="100" value="25" style="width: 320px; height: 24px;" />
+          <div id="scale"><span>0s</span><span>1s</span><span>2s</span></div>
+          <div id="lanes"><div></div><div></div></div>
+        </div>
+      `;
+    });
+    const passOut = await runAudit(page);
+    expect(passOut.byId["pointer-drag-parity"]?.status).toBe("pass");
+
+    // 2. A pointer-only resize container with NO range/slider parity must FAIL
+    //    once (at the cursor origin), NOT once per decorative child span.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <div id="bad-rail" style="cursor: ew-resize; width: 200px; height: 40px;">
+          <span>0s</span><span>1s</span><span>2s</span>
+        </div>
+      `;
+    });
+    const failOut = await runAudit(page);
+    expect(failOut.byId["pointer-drag-parity"]?.status).toBe("fail");
+    expect(
+      failOut.byId["pointer-drag-parity"]?.detail.split(" | ").length,
+    ).toBe(1);
+
+    // 3. A horizontal draggable strip with wrapper divs per item and discrete
+    //    Move Left / Move Right buttons passes without repeating per wrapper.
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <nav aria-label="Sequence" style="display: flex; gap: 16px;">
+          <div>
+            <button type="button" draggable="true">Clip 1</button>
+            <button type="button" aria-label="Move Clip 1 right">→</button>
+          </div>
+          <div>
+            <button type="button" draggable="true">Clip 2</button>
+            <button type="button" aria-label="Move Clip 2 left">←</button>
+          </div>
+        </nav>
+      `;
+    });
+    const reorderOut = await runAudit(page);
+    expect(reorderOut.byId["pointer-drag-parity"]?.status).toBe("pass");
+  });
+
   test("treats :focus-visible-only on tabindex=-1 as engine-gap note rather than warn, scans adoptedStyleSheets, and flags missing scroll-margin under sticky headers", async ({
     page,
   }) => {

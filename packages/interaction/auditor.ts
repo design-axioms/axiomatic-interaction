@@ -1867,7 +1867,8 @@ function scanDirectManipulationAndHover(
   const hoverOnlyWarnings: string[] = [];
   const doc = stageEl.ownerDocument;
   const view = doc.defaultView;
-  const moveLabelRe = /\b(move|reorder|earlier|later|swap|up|down)\b/i;
+  const moveLabelRe =
+    /\b(move|reorder|earlier|later|swap|up|down|left|right|previous|next)\b/i;
 
   // 1. role="application" in document UI
   for (const appEl of stageEl.querySelectorAll("[role='application']")) {
@@ -1884,7 +1885,10 @@ function scanDirectManipulationAndHover(
     if (!isElementVisible(item)) continue;
     const tag = item.tagName.toLowerCase();
     if (tag === "img" || tag === "a") continue;
-    const container = item.parentElement ?? stageEl;
+    const container =
+      item.closest("ul, ol, nav, [role='list'], [role='listbox']") ??
+      item.parentElement ??
+      stageEl;
     if (checkedDraggableContainers.has(container)) continue;
     checkedDraggableContainers.add(container);
 
@@ -1895,6 +1899,8 @@ function scanDirectManipulationAndHover(
       (b) =>
         b.hasAttribute("data-reorder-up") ||
         b.hasAttribute("data-reorder-down") ||
+        b.hasAttribute("data-reorder-left") ||
+        b.hasAttribute("data-reorder-right") ||
         moveLabelRe.test(getAccessibleName(b)),
     );
     if (!hasMoveButtons) {
@@ -1941,6 +1947,27 @@ function scanDirectManipulationAndHover(
 
   // 4. Non-interactive elements using resize cursors or pointer-capture drag handles
   if (view) {
+    const hasVisibleRangeOrSliderParity = (root: Element): boolean =>
+      [
+        ...root.querySelectorAll(
+          "input[type='range'], [role='slider'], [role='separator'][tabindex]",
+        ),
+      ].some((c) => isElementVisible(c) && !isNativelyDisabled(c));
+
+    const hasResizeCursorOrigin = (el: Element, cursor: string): boolean => {
+      // `cursor` inherits through CSS, so descendants of a resize surface
+      // (such as timeline tick marks inside a scrub rail) only reflect their
+      // ancestor's cursor rather than being independent resize handles.
+      let anc = el.parentElement;
+      while (anc && stageEl.contains(anc)) {
+        const ancCursor = view.getComputedStyle(anc).cursor;
+        if (ancCursor === cursor) return false;
+        if (ancCursor !== "auto") break;
+        anc = anc.parentElement;
+      }
+      return true;
+    };
+
     for (const el of stageEl.querySelectorAll(
       "div, span, [data-drag-handle]",
     )) {
@@ -1959,6 +1986,15 @@ function scanDirectManipulationAndHover(
       }
       const style = view.getComputedStyle(el);
       if (RESIZE_CURSORS.has(style.cursor)) {
+        if (!hasResizeCursorOrigin(el, style.cursor)) {
+          continue;
+        }
+        // A composite scrub/resize rail (e.g. a timeline with a native
+        // `<input type="range">` scrub control inside it) already supplies
+        // keyboard/AT slider parity — don't flag it as pointer-only.
+        if (hasVisibleRangeOrSliderParity(el)) {
+          continue;
+        }
         structuralFailures.push(
           `Pointer-only resize handle (<${tag} style="cursor: ${style.cursor}">) without native <input type="range"> or role="slider" keyboard parity`,
         );
@@ -1982,6 +2018,8 @@ function scanDirectManipulationAndHover(
               b.getAttribute("role") === "slider" ||
               b.hasAttribute("data-reorder-up") ||
               b.hasAttribute("data-reorder-down") ||
+              b.hasAttribute("data-reorder-left") ||
+              b.hasAttribute("data-reorder-right") ||
               moveLabelRe.test(getAccessibleName(b))),
         );
         if (!hasParity) {
