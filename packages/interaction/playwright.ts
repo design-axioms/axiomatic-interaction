@@ -24,10 +24,10 @@ export interface PlaywrightLocatorLike {
 
 export interface PlaywrightPageLike {
   evaluate<R, Arg = unknown>(
-    fn: (arg: Arg) => R | Promise<R>,
+    fn: ((arg: Arg) => R | Promise<R>) | string,
     arg?: Arg,
   ): Promise<R>;
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
+  evaluate<R>(fn: (() => R | Promise<R>) | string): Promise<R>;
   locator(selector: string): PlaywrightLocatorLike;
   keyboard: {
     press(key: string): Promise<void>;
@@ -130,18 +130,21 @@ async function waitFrames(page: PlaywrightPageLike): Promise<void> {
 }
 
 async function ensureAuditorLoaded(page: PlaywrightPageLike): Promise<void> {
+  const alreadyLoaded = await page.evaluate(() =>
+    Boolean(
+      (window as unknown as { __axmLoadedAuditor?: BrowserAuditorGlobal })
+        .__axmLoadedAuditor,
+    ),
+  );
+  if (alreadyLoaded) return;
+
   const iife = loadAuditorIife();
-  await page.evaluate((code: string) => {
-    const win = window as unknown as {
-      __axmLoadedAuditor?: BrowserAuditorGlobal;
-    };
-    if (!win.__axmLoadedAuditor) {
-      const fn = new Function(
-        `${code}\nreturn __axmAuditor;`,
-      ) as () => BrowserAuditorGlobal;
-      win.__axmLoadedAuditor = fn();
-    }
-  }, iife);
+  // Evaluate via Playwright's protocol string channel rather than `new Function(...)`
+  // or `<script>` injection so strict `default-src 'self'` CSP headers (without
+  // `'unsafe-eval'`) never block the auditor.
+  await page.evaluate(
+    `(() => { ${iife}; globalThis.__axmLoadedAuditor = __axmAuditor; })()`,
+  );
 }
 
 async function runSerializedSnapshot(
