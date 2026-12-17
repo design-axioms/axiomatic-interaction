@@ -274,6 +274,98 @@ test.describe("Layer 1a Static Auditor", () => {
     expect(proseCheck.paraFails).toBe(0);
   });
 
+  test("clips target-separation checks against non-shared scroll/overflow ancestors while still catching overlaps inside the same scrollport", async ({
+    page,
+  }) => {
+    await loadAuditor(page);
+
+    const out = await page.evaluate(() => {
+      const root = document.getElementById("fixture-root")!;
+      // 1. Horizontal scrollport next to an adjacent sidebar pane:
+      //    Off-screen and partially clipped items inside the scrollport must NOT
+      //    falsely collide with the sidebar input, while an overlapping pair
+      //    inside the same scrollport (even off-screen!) MUST still be caught.
+      root.innerHTML = `
+        <div style="display: grid; grid-template-columns: 220px 200px; gap: 16px; width: 436px;">
+          <nav aria-label="Filmstrip" style="display: flex; gap: 12px; overflow: auto; width: 220px; height: 60px;">
+            <button type="button" style="flex: 0 0 110px; height: 48px;">Clip 1</button>
+            <button type="button" style="flex: 0 0 130px; height: 48px;">Clip 2</button>
+            <button type="button" style="flex: 0 0 130px; height: 48px;">Clip 3</button>
+            <button type="button" style="flex: 0 0 130px; height: 48px;">Clip 4</button>
+          </nav>
+          <aside style="overflow: auto; width: 200px; height: 60px;">
+            <input type="text" aria-label="Subtitle" style="width: 180px; height: 36px;" />
+          </aside>
+        </div>
+      `;
+      const api = (
+        window as unknown as {
+          __axmAuditor: {
+            computeTargetSeparation(el: Element): {
+              hardFailures: Array<{
+                type: string;
+                label: string;
+                detail: string;
+              }>;
+              coarseWarnings: Array<{ type: string; label: string }>;
+            };
+          };
+        }
+      ).__axmAuditor;
+      const cleanSplit = api.computeTargetSeparation(root);
+
+      // 2. Same split layout, but Clip 4 (off-screen inside the scrollport) has
+      //    an inset 20x20 remove button overlapping it -> MUST still report
+      //    both overlap and WCAG 2.5.8 failure for that same-scrollport pair,
+      //    and MUST NOT report any overlap with Subtitle in the sidebar.
+      root.innerHTML = `
+        <div style="display: grid; grid-template-columns: 220px 200px; gap: 16px; width: 436px;">
+          <nav aria-label="Filmstrip" style="display: flex; gap: 12px; overflow: auto; width: 220px; height: 60px;">
+            <button type="button" style="flex: 0 0 110px; height: 48px;">Clip 1</button>
+            <button type="button" style="flex: 0 0 130px; height: 48px;">Clip 2</button>
+            <div style="position: relative; flex: 0 0 130px; height: 48px;">
+              <button type="button" style="width: 130px; height: 48px;">Clip 3</button>
+              <button type="button" aria-label="Remove Clip 3" style="position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; min-width: 0; min-height: 0; padding: 0;">×</button>
+            </div>
+          </nav>
+          <aside style="overflow: auto; width: 200px; height: 60px;">
+            <input type="text" aria-label="Subtitle" style="width: 180px; height: 36px;" />
+          </aside>
+        </div>
+      `;
+      const offscreenInset = api.computeTargetSeparation(root);
+
+      // 3. A position: fixed overlay placed over a regular button escapes an
+      //    overflow: hidden ancestor and MUST still report a genuine overlap.
+      root.innerHTML = `
+        <div style="position: relative; width: 200px; height: 100px;">
+          <button type="button" style="position: fixed; left: 20px; top: 20px; width: 100px; height: 40px;">Underlying</button>
+          <div style="overflow: hidden; width: 10px; height: 10px;">
+            <button type="button" style="position: fixed; left: 30px; top: 25px; width: 100px; height: 40px;">Fixed Overlay</button>
+          </div>
+        </div>
+      `;
+      const fixedOverlap = api.computeTargetSeparation(root);
+
+      return { cleanSplit, offscreenInset, fixedOverlap };
+    });
+
+    expect(out.cleanSplit.hardFailures).toEqual([]);
+    expect(
+      out.offscreenInset.hardFailures.some(
+        (f) => f.type === "overlap" && f.label.includes("Remove Clip 3"),
+      ),
+    ).toBe(true);
+    expect(
+      out.offscreenInset.hardFailures.some((f) => f.label.includes("Subtitle")),
+    ).toBe(false);
+    expect(
+      out.fixedOverlap.hardFailures.some(
+        (f) => f.type === "overlap" && f.label.includes("Fixed Overlay"),
+      ),
+    ).toBe(true);
+  });
+
   test("computes standards-aligned AccName via dom-accessibility-api without 64-char truncation", async ({
     page,
   }) => {

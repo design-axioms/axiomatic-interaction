@@ -905,10 +905,215 @@ function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
   );
 }
 
+const CLIPPING_OVERFLOW_VALUES = new Set(["hidden", "clip", "scroll", "auto"]);
+
+function establishesAbsoluteContainingBlock(
+  el: Element,
+  style: CSSStyleDeclaration,
+): boolean {
+  if (style.position !== "static") return true;
+  if (style.transform !== "none" || style.perspective !== "none") return true;
+  if (style.filter !== "none" || style.backdropFilter !== "none") return true;
+  const willChange = style.willChange;
+  if (
+    willChange &&
+    willChange !== "auto" &&
+    /(?:^|,\s*)(?:transform|perspective|filter|backdrop-filter)(?:\s*,|$)/.test(
+      willChange,
+    )
+  ) {
+    return true;
+  }
+  const contain = style.contain;
+  if (
+    contain &&
+    contain !== "none" &&
+    /\b(?:layout|paint|strict|content)\b/.test(contain)
+  ) {
+    return true;
+  }
+  const containerType = style.containerType;
+  if (containerType && containerType !== "normal") return true;
+  return el === el.ownerDocument.documentElement;
+}
+
+function establishesFixedContainingBlock(
+  el: Element,
+  style: CSSStyleDeclaration,
+): boolean {
+  if (style.transform !== "none" || style.perspective !== "none") return true;
+  if (style.filter !== "none" || style.backdropFilter !== "none") return true;
+  const willChange = style.willChange;
+  if (
+    willChange &&
+    willChange !== "auto" &&
+    /(?:^|,\s*)(?:transform|perspective|filter|backdrop-filter)(?:\s*,|$)/.test(
+      willChange,
+    )
+  ) {
+    return true;
+  }
+  const contain = style.contain;
+  if (
+    contain &&
+    contain !== "none" &&
+    /\b(?:layout|paint|strict|content)\b/.test(contain)
+  ) {
+    return true;
+  }
+  return el === el.ownerDocument.documentElement;
+}
+
+function isInTopLayer(el: Element): boolean {
+  try {
+    return el.matches(":modal, :popover-open");
+  } catch {
+    return false;
+  }
+}
+
+interface AncestorClipBox {
+  readonly el: Element;
+  readonly clipsX: boolean;
+  readonly clipsY: boolean;
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+function collectClippingAncestors(el: HTMLElement): readonly AncestorClipBox[] {
+  const view = el.ownerDocument.defaultView;
+  if (!view) return [];
+
+  const clippers: AncestorClipBox[] = [];
+  let cur: Element | null = el;
+  let pendingPos: "fixed" | "absolute" | null = null;
+  const docEl = el.ownerDocument.documentElement;
+
+  while (cur && cur !== docEl) {
+    const curStyle = view.getComputedStyle(cur);
+    if (isInTopLayer(cur)) {
+      // Top-layer elements escape ancestor overflow clipping.
+      break;
+    }
+    if (pendingPos === null) {
+      if (curStyle.position === "fixed") {
+        pendingPos = "fixed";
+      } else if (curStyle.position === "absolute") {
+        pendingPos = "absolute";
+      }
+    }
+
+    const parent: Element | null = cur.parentElement;
+    if (!parent || parent === docEl || parent === el.ownerDocument.body) break;
+    const pStyle = view.getComputedStyle(parent);
+
+    let clipsThisAncestor = true;
+    if (pendingPos === "fixed") {
+      if (establishesFixedContainingBlock(parent, pStyle)) {
+        pendingPos = null;
+      } else {
+        clipsThisAncestor = false;
+      }
+    } else if (pendingPos === "absolute") {
+      if (establishesAbsoluteContainingBlock(parent, pStyle)) {
+        pendingPos = null;
+      } else {
+        clipsThisAncestor = false;
+      }
+    }
+
+    if (clipsThisAncestor) {
+      const clipsX = CLIPPING_OVERFLOW_VALUES.has(pStyle.overflowX);
+      const clipsY = CLIPPING_OVERFLOW_VALUES.has(pStyle.overflowY);
+      if (clipsX || clipsY) {
+        const pr = parent.getBoundingClientRect();
+        const padLeft = pr.left + parent.clientLeft;
+        const padTop = pr.top + parent.clientTop;
+        const borderRight = parseFloat(pStyle.borderRightWidth) || 0;
+        const borderBottom = parseFloat(pStyle.borderBottomWidth) || 0;
+        const innerRight = Math.max(padLeft, pr.right - borderRight);
+        const innerBottom = Math.max(padTop, pr.bottom - borderBottom);
+        // clientWidth/clientHeight exclude classic scrollbars while still
+        // going to 0 when the padding box itself has 0px size.
+        const padRight = Math.min(padLeft + parent.clientWidth, innerRight);
+        const padBottom = Math.min(padTop + parent.clientHeight, innerBottom);
+        clippers.push({
+          el: parent,
+          clipsX,
+          clipsY,
+          left: padLeft,
+          top: padTop,
+          right: padRight,
+          bottom: padBottom,
+        });
+      }
+    }
+
+    cur = parent;
+  }
+
+  return clippers;
+}
+
+function shareClippingChain(
+  a: readonly AncestorClipBox[],
+  b: readonly AncestorClipBox[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.el !== b[i]?.el) return false;
+  }
+  return true;
+}
+
+function clipRectByExclusiveAncestors(
+  rect: BoxRect,
+  ownClippers: readonly AncestorClipBox[],
+  otherClippers: readonly AncestorClipBox[],
+): BoxRect | null {
+  if (ownClippers.length === 0) return rect;
+  const shared = new Set(otherClippers.map((c) => c.el));
+
+  let left = rect.left;
+  let top = rect.top;
+  let right = rect.right;
+  let bottom = rect.bottom;
+
+  for (const clip of ownClippers) {
+    if (shared.has(clip.el)) continue;
+    if (clip.clipsX) {
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    if (clip.clipsY) {
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    if (right <= left || bottom <= top) return null;
+  }
+
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) return null;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+    cx: left + width / 2,
+    cy: top + height / 2,
+  };
+}
+
 /**
  * Two-tier target separation (`target-size-minimum`):
  * - `hardFailures` (`normative-spec`): overlapping sibling interactive rects
- *   (>1.5px on both axes) or WCAG 2.5.8 (<24px without 24px circle clearance).
+ *   (>1.5px on both axes, clipped against non-shared overflow/scroll ancestors)
+ *   or WCAG 2.5.8 (<24px without 24px circle clearance).
  * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis),
  *   crowded pairs (center distance <56px and edge gap <12px), and
  *   `[data-axm-attachment="tight"]` enclosing 2+ interactive siblings.
@@ -918,12 +1123,14 @@ export function computeTargetSeparation(
 ): TargetSeparationResult {
   const { stops } = recoverAuditSurface(stageEl);
   const focusable = stops.filter((s) => !s.nonSemantic && !s.nativelyDisabled);
+  const clipChains = focusable.map((s) => collectClippingAncestors(s.el));
   const hardFailures: SpacingIssue[] = [];
   const coarseWarnings: SpacingIssue[] = [];
 
   for (let i = 0; i < focusable.length; i++) {
     const a = focusable[i];
-    if (!a) continue;
+    const aClippers = clipChains[i];
+    if (!a || !aClippers) continue;
     const aProse = isProseInlineAnchor(a.el);
     const aSmall24 = !aProse && (a.rect.width < 24 || a.rect.height < 24);
     let aHas24SpacingException = !aSmall24;
@@ -933,12 +1140,21 @@ export function computeTargetSeparation(
       for (let j = 0; j < focusable.length; j++) {
         if (i === j) continue;
         const b = focusable[j];
-        if (!b) continue;
+        const bClippers = clipChains[j];
+        if (!b || !bClippers) continue;
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const sameClipChain = shareClippingChain(aClippers, bClippers);
+        const aEffective = sameClipChain
+          ? a.rect
+          : clipRectByExclusiveAncestors(a.rect, aClippers, bClippers);
+        const bEffective = sameClipChain
+          ? b.rect
+          : clipRectByExclusiveAncestors(b.rect, bClippers, aClippers);
+        if (!aEffective || !bEffective) continue;
         const bProse = isProseInlineAnchor(b.el);
         const bUndersized =
           !bProse && (b.rect.width < 24 || b.rect.height < 24);
-        if (wcag258CircleCollides(a.rect, b.rect, bUndersized)) {
+        if (wcag258CircleCollides(aEffective, bEffective, bUndersized)) {
           collides24Circle = true;
           break;
         }
@@ -975,18 +1191,31 @@ export function computeTargetSeparation(
 
     for (let j = i + 1; j < focusable.length; j++) {
       const b = focusable[j];
-      if (!b) continue;
+      const bClippers = clipChains[j];
+      if (!b || !bClippers) continue;
       if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
 
+      const sameClipChain = shareClippingChain(aClippers, bClippers);
+      // Clip each target only against overflow/scroll ancestors that do NOT
+      // contain the other target. That prevents off-screen items inside one
+      // scrollport (e.g. a horizontally scrolled filmstrip) from falsely
+      // colliding with adjacent panes, while still catching overlapping
+      // siblings inside the same scrollport (even scrolled out of view).
+      const aRect = sameClipChain
+        ? a.rect
+        : clipRectByExclusiveAncestors(a.rect, aClippers, bClippers);
+      const bRect = sameClipChain
+        ? b.rect
+        : clipRectByExclusiveAncestors(b.rect, bClippers, aClippers);
+      if (!aRect || !bRect) continue;
+
       const xOverlap =
-        Math.min(a.rect.right, b.rect.right) -
-        Math.max(a.rect.left, b.rect.left);
+        Math.min(aRect.right, bRect.right) - Math.max(aRect.left, bRect.left);
       const yOverlap =
-        Math.min(a.rect.bottom, b.rect.bottom) -
-        Math.max(a.rect.top, b.rect.top);
+        Math.min(aRect.bottom, bRect.bottom) - Math.max(aRect.top, bRect.top);
       if (xOverlap > 1.5 && yOverlap > 1.5) {
         const insetOverlap =
-          isRectContained(a.rect, b.rect) || isRectContained(b.rect, a.rect);
+          isRectContained(aRect, bRect) || isRectContained(bRect, aRect);
         hardFailures.push({
           tier: "hard-fail",
           category: "normative-spec",
@@ -1000,14 +1229,14 @@ export function computeTargetSeparation(
         continue;
       }
 
-      const dist = Math.hypot(a.rect.cx - b.rect.cx, a.rect.cy - b.rect.cy);
+      const dist = Math.hypot(aRect.cx - bRect.cx, aRect.cy - bRect.cy);
       const horizGap = Math.max(
         0,
-        Math.max(a.rect.left - b.rect.right, b.rect.left - a.rect.right),
+        Math.max(aRect.left - bRect.right, bRect.left - aRect.right),
       );
       const vertGap = Math.max(
         0,
-        Math.max(a.rect.top - b.rect.bottom, b.rect.top - a.rect.bottom),
+        Math.max(aRect.top - bRect.bottom, bRect.top - aRect.bottom),
       );
       const edgeGap = Math.hypot(horizGap, vertGap);
       // Two adjacent, non-overlapping, vertically stacked single-action rows whose
@@ -1015,12 +1244,12 @@ export function computeTargetSeparation(
       // and 2.5.5 at 0px gap (e.g., divided list rows / menu items).
       const isFullRowPair =
         horizGap === 0 &&
-        a.rect.width >= 44 &&
-        a.rect.height >= 44 &&
-        b.rect.width >= 44 &&
-        b.rect.height >= 44 &&
-        Math.abs(a.rect.left - b.rect.left) <= 2 &&
-        Math.abs(a.rect.right - b.rect.right) <= 2;
+        aRect.width >= 44 &&
+        aRect.height >= 44 &&
+        bRect.width >= 44 &&
+        bRect.height >= 44 &&
+        Math.abs(aRect.left - bRect.left) <= 2 &&
+        Math.abs(aRect.right - bRect.right) <= 2;
       if (
         !aProse &&
         !isProseInlineAnchor(b.el) &&
