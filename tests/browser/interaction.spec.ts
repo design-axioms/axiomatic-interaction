@@ -347,7 +347,41 @@ test.describe("Layer 1a Static Auditor", () => {
       `;
       const fixedOverlap = api.computeTargetSeparation(root);
 
-      return { cleanSplit, offscreenInset, fixedOverlap };
+      // 4. Non-clipping wrappers (`display: contents` / `display: inline` with
+      //    `overflow: hidden`) generate no clipping box and must NOT suppress
+      //    genuine overlaps with outside controls.
+      root.innerHTML = `
+        <div style="position: relative; width: 200px; height: 100px;">
+          <div style="display: contents; overflow: hidden;">
+            <button type="button" style="position: absolute; left: 0; top: 0; width: 80px; height: 40px;">Contents Child</button>
+          </div>
+          <span style="display: inline; overflow: hidden;">
+            <button type="button" style="position: absolute; left: 10px; top: 5px; width: 80px; height: 40px;">Inline Child</button>
+          </span>
+        </div>
+      `;
+      const nonClippingWrappers = api.computeTargetSeparation(root);
+
+      // 5. Scaled overflow container (`transform: scale(2)`): right-half button
+      //    remains visibly inside the 200px transformed box and MUST still
+      //    detect a genuine overlap with an external overlay button.
+      root.innerHTML = `
+        <div style="position: relative; width: 300px; height: 120px;">
+          <div style="position: absolute; left: 0; top: 0; width: 100px; height: 40px; overflow: hidden; transform: scale(2); transform-origin: top left;">
+            <button type="button" style="position: absolute; left: 60px; top: 5px; width: 35px; height: 30px; min-width: 0; min-height: 0; padding: 0;">Scaled Right</button>
+          </div>
+          <button type="button" style="position: absolute; left: 130px; top: 15px; width: 60px; height: 40px;">External Overlap</button>
+        </div>
+      `;
+      const scaledOverlap = api.computeTargetSeparation(root);
+
+      return {
+        cleanSplit,
+        offscreenInset,
+        fixedOverlap,
+        nonClippingWrappers,
+        scaledOverlap,
+      };
     });
 
     expect(out.cleanSplit.hardFailures).toEqual([]);
@@ -362,6 +396,22 @@ test.describe("Layer 1a Static Auditor", () => {
     expect(
       out.fixedOverlap.hardFailures.some(
         (f) => f.type === "overlap" && f.label.includes("Fixed Overlay"),
+      ),
+    ).toBe(true);
+    expect(
+      out.nonClippingWrappers.hardFailures.some(
+        (f) =>
+          f.type === "overlap" &&
+          f.label.includes("Contents Child") &&
+          f.label.includes("Inline Child"),
+      ),
+    ).toBe(true);
+    expect(
+      out.scaledOverlap.hardFailures.some(
+        (f) =>
+          f.type === "overlap" &&
+          f.label.includes("Scaled Right") &&
+          f.label.includes("External Overlap"),
       ),
     ).toBe(true);
   });

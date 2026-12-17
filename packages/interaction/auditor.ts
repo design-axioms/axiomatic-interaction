@@ -972,6 +972,17 @@ function isInTopLayer(el: Element): boolean {
   }
 }
 
+const NON_CLIPPING_DISPLAY_VALUES = new Set([
+  "contents",
+  "inline",
+  "ruby",
+  "ruby-text",
+]);
+
+function generatesOverflowClipBox(style: CSSStyleDeclaration): boolean {
+  return !NON_CLIPPING_DISPLAY_VALUES.has(style.display);
+}
+
 interface AncestorClipBox {
   readonly el: Element;
   readonly clipsX: boolean;
@@ -1024,21 +1035,35 @@ function collectClippingAncestors(el: HTMLElement): readonly AncestorClipBox[] {
       }
     }
 
-    if (clipsThisAncestor) {
+    if (clipsThisAncestor && generatesOverflowClipBox(pStyle)) {
       const clipsX = CLIPPING_OVERFLOW_VALUES.has(pStyle.overflowX);
       const clipsY = CLIPPING_OVERFLOW_VALUES.has(pStyle.overflowY);
       if (clipsX || clipsY) {
         const pr = parent.getBoundingClientRect();
-        const padLeft = pr.left + parent.clientLeft;
-        const padTop = pr.top + parent.clientTop;
+        const layoutWidth =
+          parent instanceof HTMLElement ? parent.offsetWidth : pr.width;
+        const layoutHeight =
+          parent instanceof HTMLElement ? parent.offsetHeight : pr.height;
+        const scaleX = layoutWidth > 0 ? pr.width / layoutWidth : 1;
+        const scaleY = layoutHeight > 0 ? pr.height / layoutHeight : 1;
+
         const borderRight = parseFloat(pStyle.borderRightWidth) || 0;
         const borderBottom = parseFloat(pStyle.borderBottomWidth) || 0;
-        const innerRight = Math.max(padLeft, pr.right - borderRight);
-        const innerBottom = Math.max(padTop, pr.bottom - borderBottom);
-        // clientWidth/clientHeight exclude classic scrollbars while still
-        // going to 0 when the padding box itself has 0px size.
-        const padRight = Math.min(padLeft + parent.clientWidth, innerRight);
-        const padBottom = Math.min(padTop + parent.clientHeight, innerBottom);
+        const padLeft = pr.left + parent.clientLeft * scaleX;
+        const padTop = pr.top + parent.clientTop * scaleY;
+        const innerRight = Math.max(padLeft, pr.right - borderRight * scaleX);
+        const innerBottom = Math.max(padTop, pr.bottom - borderBottom * scaleY);
+        // Scale layout clientWidth/clientHeight into viewport coordinates so
+        // transformed ancestors clip accurately while still excluding classic
+        // scrollbars and collapsing to 0 when the padding box is 0px.
+        const padRight = Math.min(
+          padLeft + parent.clientWidth * scaleX,
+          innerRight,
+        );
+        const padBottom = Math.min(
+          padTop + parent.clientHeight * scaleY,
+          innerBottom,
+        );
         clippers.push({
           el: parent,
           clipsX,
