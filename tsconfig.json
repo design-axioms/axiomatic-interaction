@@ -15,7 +15,7 @@
     "skipLibCheck": true
   },
   "include": [
-    "packages/interaction/*.ts",
+    "packages/interaction/**/*.ts",
     "bin/**/*.ts",
     "documentation/components/source/**/*.ts",
     "documentation/generators/**/*.ts",

@@ -932,4 +932,36 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       ),
     ).toBe(false);
   });
+
+  test("audit(page) runs cleanly under strict default-src 'self' CSP without unsafe-eval", async ({
+    page,
+  }) => {
+    await page.route("https://csp-strict.example/", async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy":
+            "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'",
+        },
+        body: `
+          <!doctype html>
+          <html>
+            <head><style>button { min-width: 44px; min-height: 44px; }</style></head>
+            <body>
+              <main>
+                <button type="button" aria-pressed="false">Follow</button>
+              </main>
+            </body>
+          </html>
+        `,
+      });
+    });
+
+    await page.goto("https://csp-strict.example/");
+    const report = await audit(page);
+    expect(report.passed).toBe(true);
+    expect(report.domUnchanged).toBe(true);
+    expect(report.counts.stops).toBe(1);
+  });
 });

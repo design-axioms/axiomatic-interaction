@@ -10,5 +10,5 @@
     "emitDeclarationOnly": true,
     "noEmitOnError": true
   },
-  "include": ["index.ts", "auditor.ts", "playwright.ts"]
+  "include": ["index.ts", "auditor.ts", "playwright.ts", "internal/**/*.ts"]
 }

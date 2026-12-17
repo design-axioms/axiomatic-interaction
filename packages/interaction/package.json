@@ -48,6 +48,7 @@
     "dist/auditor.js",
     "dist/auditor.d.ts",
     "dist/auditor.iife.js",
+    "dist/internal/*.d.ts",
     "dist/chunks/*.js",
     "LICENSE-MIT",
     "LICENSE-APACHE"
