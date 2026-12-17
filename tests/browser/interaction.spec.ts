@@ -375,12 +375,56 @@ test.describe("Layer 1a Static Auditor", () => {
       `;
       const scaledOverlap = api.computeTargetSeparation(root);
 
+      // 6. Rotated overflow container (`transform: rotate(90deg)`): its
+      //    transformed bounding box (48x108) must not have layout clientWidth/
+      //    Height scaled along swapped axes, so a visible button in the
+      //    rotated container still catches an overlap with an external control.
+      root.innerHTML = `
+        <div style="position: relative; width: 300px; height: 240px;">
+          <div style="position: absolute; left: 100px; top: 20px; width: 100px; height: 40px; border: 4px solid black; overflow: hidden; transform: rotate(90deg); transform-origin: top left;">
+            <button type="button" style="position: absolute; left: 60px; top: 5px; width: 30px; height: 30px; min-width: 0; min-height: 0; padding: 0;">Rotated Child</button>
+          </div>
+          <button type="button" style="position: absolute; left: 60px; top: 84px; width: 40px; height: 40px;">Rotated External</button>
+        </div>
+      `;
+      const rotatedOverlap = api.computeTargetSeparation(root);
+
+      // 7. Individual CSS transform (`translate: 20px 0`) establishes a
+      //    containing block for `position: fixed`, so a fixed button scrolled
+      //    outside that `overflow: hidden` host is genuinely clipped and must
+      //    NOT falsely collide with an external sibling. Conversely,
+      //    `container-type: inline-size` is NOT a containing block for
+      //    `position: absolute`, so an absolutely positioned child escapes its
+      //    `overflow: hidden` container and MUST report a real overlap.
+      root.innerHTML = `
+        <div style="position: relative; width: 320px; height: 120px;">
+          <div style="position: absolute; left: 0; top: 0; width: 80px; height: 40px; overflow: hidden; translate: 10px 0;">
+            <button type="button" style="position: fixed; left: 140px; top: 0; width: 60px; height: 36px;">Clipped Fixed</button>
+          </div>
+          <button type="button" style="position: absolute; left: 150px; top: 0; width: 60px; height: 36px;">Outside Fixed</button>
+        </div>
+      `;
+      const translateFixedClip = api.computeTargetSeparation(root);
+
+      root.innerHTML = `
+        <div style="position: relative; width: 320px; height: 120px;">
+          <div style="container-type: inline-size; width: 60px; height: 40px; overflow: hidden;">
+            <button type="button" style="position: absolute; left: 120px; top: 10px; width: 60px; height: 36px;">Escaped Abs</button>
+          </div>
+          <button type="button" style="position: absolute; left: 130px; top: 10px; width: 60px; height: 36px;">Sibling Abs</button>
+        </div>
+      `;
+      const containerTypeAbsEscape = api.computeTargetSeparation(root);
+
       return {
         cleanSplit,
         offscreenInset,
         fixedOverlap,
         nonClippingWrappers,
         scaledOverlap,
+        rotatedOverlap,
+        translateFixedClip,
+        containerTypeAbsEscape,
       };
     });
 
@@ -412,6 +456,23 @@ test.describe("Layer 1a Static Auditor", () => {
           f.type === "overlap" &&
           f.label.includes("Scaled Right") &&
           f.label.includes("External Overlap"),
+      ),
+    ).toBe(true);
+    expect(
+      out.rotatedOverlap.hardFailures.some(
+        (f) =>
+          f.type === "overlap" &&
+          f.label.includes("Rotated Child") &&
+          f.label.includes("Rotated External"),
+      ),
+    ).toBe(true);
+    expect(out.translateFixedClip.hardFailures).toEqual([]);
+    expect(
+      out.containerTypeAbsEscape.hardFailures.some(
+        (f) =>
+          f.type === "overlap" &&
+          f.label.includes("Escaped Abs") &&
+          f.label.includes("Sibling Abs"),
       ),
     ).toBe(true);
   });
