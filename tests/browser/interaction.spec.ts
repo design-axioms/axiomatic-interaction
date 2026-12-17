@@ -215,6 +215,46 @@ test.describe("Layer 1a Static Auditor", () => {
     });
     const reorderOut = await runAudit(page);
     expect(reorderOut.byId["pointer-drag-parity"]?.status).toBe("pass");
+
+    // 4. Non-keyboard-reachable range input (`tabindex="-1"`) must NOT satisfy
+    //    resize parity, and a `<section style="cursor: ew-resize">` origin must
+    //    still be flagged (not suppressed by unscanned-ancestor deduplication).
+    await page.evaluate(() => {
+      document.getElementById("fixture-root")!.innerHTML = `
+        <section style="cursor: ew-resize; width: 200px; height: 40px;">
+          <input type="range" aria-label="Unreachable scrub" tabindex="-1" min="0" max="100" value="50" />
+          <div>Drag to resize</div>
+        </section>
+      `;
+    });
+    const unreachableRangeOut = await runAudit(page);
+    expect(unreachableRangeOut.byId["pointer-drag-parity"]?.status).toBe(
+      "fail",
+    );
+
+    // 5. Draggable items inside a scoped audit subtree must NOT borrow an
+    //    unrelated "Move" button from an ancestor `<nav>` outside `stageEl`.
+    const scopedOut = await page.evaluate(() => {
+      const root = document.getElementById("fixture-root")!;
+      root.innerHTML = `
+        <nav aria-label="Outer nav">
+          <button type="button">Move elsewhere</button>
+          <div id="scoped-stage">
+            <button type="button" draggable="true">Isolated clip</button>
+          </div>
+        </nav>
+      `;
+      const api = (
+        window as unknown as {
+          __axmAuditor: {
+            auditSnapshot(el: Element): { results: RawAuditItem[] };
+          };
+        }
+      ).__axmAuditor;
+      const snap = api.auditSnapshot(document.getElementById("scoped-stage")!);
+      return snap.results.find((r) => r.id === "pointer-drag-parity");
+    });
+    expect(scopedOut?.status).toBe("fail");
   });
 
   test("treats :focus-visible-only on tabindex=-1 as engine-gap note rather than warn, scans adoptedStyleSheets, and flags missing scroll-margin under sticky headers", async ({

@@ -1885,10 +1885,15 @@ function scanDirectManipulationAndHover(
     if (!isElementVisible(item)) continue;
     const tag = item.tagName.toLowerCase();
     if (tag === "img" || tag === "a") continue;
+    const listContainer = item.closest(
+      "ul, ol, nav, [role='list'], [role='listbox']",
+    );
     const container =
-      item.closest("ul, ol, nav, [role='list'], [role='listbox']") ??
-      item.parentElement ??
-      stageEl;
+      listContainer && stageEl.contains(listContainer)
+        ? listContainer
+        : item.parentElement && stageEl.contains(item.parentElement)
+          ? item.parentElement
+          : stageEl;
     if (checkedDraggableContainers.has(container)) continue;
     checkedDraggableContainers.add(container);
 
@@ -1947,36 +1952,59 @@ function scanDirectManipulationAndHover(
 
   // 4. Non-interactive elements using resize cursors or pointer-capture drag handles
   if (view) {
+    const isKeyboardReachable = (el: Element): boolean => {
+      if (isNativelyDisabled(el)) return false;
+      const parsedTi = parseTabIndex(el.getAttribute("tabindex"));
+      const elTag = el.tagName.toLowerCase();
+      if (elTag === "input" || elTag === "button") {
+        return parsedTi === null || parsedTi >= 0;
+      }
+      return parsedTi !== null && parsedTi >= 0;
+    };
+
     const hasVisibleRangeOrSliderParity = (root: Element): boolean =>
       [
         ...root.querySelectorAll(
           "input[type='range'], [role='slider'], [role='separator'][tabindex]",
         ),
-      ].some((c) => isElementVisible(c) && !isNativelyDisabled(c));
+      ].some((c) => isElementVisible(c) && isKeyboardReachable(c));
 
-    const hasResizeCursorOrigin = (el: Element, cursor: string): boolean => {
-      // `cursor` inherits through CSS, so descendants of a resize surface
-      // (such as timeline tick marks inside a scrub rail) only reflect their
-      // ancestor's cursor rather than being independent resize handles.
+    // Track resize-cursor origins that have actually been evaluated so
+    // descendants inheriting `cursor: ew-resize` from an audited origin are
+    // deduplicated without suppressing unhandled origins (e.g. `<section>` or `stageEl`).
+    const auditedResizeOrigins = new Set<Element>();
+
+    const hasAuditedResizeOriginAncestor = (
+      el: Element,
+      cursor: string,
+    ): boolean => {
       let anc = el.parentElement;
       while (anc && stageEl.contains(anc)) {
         const ancCursor = view.getComputedStyle(anc).cursor;
-        if (ancCursor === cursor) return false;
-        if (ancCursor !== "auto") break;
+        if (ancCursor === cursor) {
+          if (auditedResizeOrigins.has(anc)) return true;
+        } else if (ancCursor !== "auto") {
+          break;
+        }
         anc = anc.parentElement;
       }
-      return true;
+      return false;
     };
 
-    for (const el of stageEl.querySelectorAll(
-      "div, span, [data-drag-handle]",
-    )) {
+    const candidates: Element[] = [
+      stageEl,
+      ...stageEl.querySelectorAll(
+        "div, span, section, aside, article, main, nav, [data-drag-handle]",
+      ),
+    ];
+
+    for (const el of candidates) {
       if (!isElementVisible(el)) continue;
       const tag = el.tagName.toLowerCase();
       if (tag === "canvas" || tag === "input" || tag === "svg") continue;
       const role = getEffectiveRole(el);
       const isFocusableSplitter =
-        role === "separator" && el.hasAttribute("tabindex");
+        role === "separator" && isKeyboardReachable(el);
       if (
         (INTERACTIVE_ROLES.has(role) && role !== "separator") ||
         isFocusableSplitter ||
@@ -1986,12 +2014,13 @@ function scanDirectManipulationAndHover(
       }
       const style = view.getComputedStyle(el);
       if (RESIZE_CURSORS.has(style.cursor)) {
-        if (!hasResizeCursorOrigin(el, style.cursor)) {
+        if (hasAuditedResizeOriginAncestor(el, style.cursor)) {
           continue;
         }
-        // A composite scrub/resize rail (e.g. a timeline with a native
-        // `<input type="range">` scrub control inside it) already supplies
-        // keyboard/AT slider parity — don't flag it as pointer-only.
+        auditedResizeOrigins.add(el);
+        // A composite scrub/resize rail (e.g. a timeline with a keyboard-
+        // reachable native `<input type="range">` scrub control inside it)
+        // already supplies slider parity — don't flag it as pointer-only.
         if (hasVisibleRangeOrSliderParity(el)) {
           continue;
         }
