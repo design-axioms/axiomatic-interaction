@@ -907,6 +907,18 @@ function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
 
 const CLIPPING_OVERFLOW_VALUES = new Set(["hidden", "clip", "scroll", "auto"]);
 
+function generatesTransformableBox(style: CSSStyleDeclaration): boolean {
+  // CSS Transforms Level 1: non-replaced inline boxes, `display: contents`,
+  // and internal table column/column-group boxes are not transformable.
+  const d = style.display;
+  return (
+    d !== "contents" &&
+    d !== "inline" &&
+    d !== "table-column" &&
+    d !== "table-column-group"
+  );
+}
+
 function hasIndependentTransform(style: CSSStyleDeclaration): boolean {
   const translate = style.getPropertyValue("translate").trim();
   const scale = style.getPropertyValue("scale").trim();
@@ -922,10 +934,13 @@ function establishesFixedContainingBlock(
   el: Element,
   style: CSSStyleDeclaration,
 ): boolean {
+  if (el === el.ownerDocument.documentElement) return true;
+  if (style.display === "contents") return false;
   if (
-    style.transform !== "none" ||
-    style.perspective !== "none" ||
-    hasIndependentTransform(style)
+    generatesTransformableBox(style) &&
+    (style.transform !== "none" ||
+      style.perspective !== "none" ||
+      hasIndependentTransform(style))
   ) {
     return true;
   }
@@ -934,9 +949,11 @@ function establishesFixedContainingBlock(
   if (
     willChange &&
     willChange !== "auto" &&
-    /(?:^|,\s*)(?:transform|translate|scale|rotate|perspective|filter|backdrop-filter)(?:\s*,|$)/.test(
-      willChange,
-    )
+    ((generatesTransformableBox(style) &&
+      /(?:^|,\s*)(?:transform|translate|scale|rotate|perspective)(?:\s*,|$)/.test(
+        willChange,
+      )) ||
+      /(?:^|,\s*)(?:filter|backdrop-filter)(?:\s*,|$)/.test(willChange))
   ) {
     return true;
   }
@@ -952,13 +969,15 @@ function establishesFixedContainingBlock(
   if (contentVisibility === "auto" || contentVisibility === "hidden") {
     return true;
   }
-  return el === el.ownerDocument.documentElement;
+  return false;
 }
 
 function establishesAbsoluteContainingBlock(
   el: Element,
   style: CSSStyleDeclaration,
 ): boolean {
+  if (el === el.ownerDocument.documentElement) return true;
+  if (style.display === "contents") return false;
   if (style.position !== "static") return true;
   return establishesFixedContainingBlock(el, style);
 }
@@ -989,6 +1008,7 @@ function generatesOverflowClipBox(style: CSSStyleDeclaration): boolean {
 }
 
 function hasNonAxisAlignedTransform(style: CSSStyleDeclaration): boolean {
+  if (!generatesTransformableBox(style)) return false;
   const rotate = style.getPropertyValue("rotate").trim();
   if (rotate && rotate !== "none") {
     const angleMatch = /^(-?\d+(?:\.\d+)?)(deg|rad|grad|turn)$/.exec(rotate);
@@ -1038,14 +1058,27 @@ function hasTransformedOrRotatedAncestor(
   return false;
 }
 
-function parseOverflowClipMarginPx(style: CSSStyleDeclaration): number {
+interface OverflowClipMargin {
+  readonly box: "content-box" | "padding-box" | "border-box";
+  readonly px: number;
+}
+
+function parseOverflowClipMargin(
+  style: CSSStyleDeclaration,
+): OverflowClipMargin {
   const raw = style.getPropertyValue("overflow-clip-margin").trim();
-  if (!raw) return 0;
-  // Computed `overflow-clip-margin` is `<length>` or `<box> <length>`.
+  if (!raw) return { box: "padding-box", px: 0 };
+  const box: OverflowClipMargin["box"] = raw.includes("content-box")
+    ? "content-box"
+    : raw.includes("border-box")
+      ? "border-box"
+      : "padding-box";
   const pxMatch = /(-?\d+(?:\.\d+)?)px/.exec(raw);
-  if (!pxMatch) return 0;
-  const value = Number(pxMatch[1]);
-  return Number.isFinite(value) && value > 0 ? value : 0;
+  const parsed = pxMatch ? Number(pxMatch[1]) : 0;
+  return {
+    box,
+    px: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+  };
 }
 
 interface AncestorClipBox {
@@ -1123,36 +1156,63 @@ function collectClippingAncestors(el: HTMLElement): readonly AncestorClipBox[] {
 
           const borderRight = parseFloat(pStyle.borderRightWidth) || 0;
           const borderBottom = parseFloat(pStyle.borderBottomWidth) || 0;
-          const clipMargin =
-            pStyle.overflowX === "clip" || pStyle.overflowY === "clip"
-              ? parseOverflowClipMarginPx(pStyle)
-              : 0;
-          const marginX = pStyle.overflowX === "clip" ? clipMargin * scaleX : 0;
-          const marginY = pStyle.overflowY === "clip" ? clipMargin * scaleY : 0;
-
-          padLeft = pr.left + parent.clientLeft * scaleX - marginX;
-          padTop = pr.top + parent.clientTop * scaleY - marginY;
+          const basePadLeft = pr.left + parent.clientLeft * scaleX;
+          const basePadTop = pr.top + parent.clientTop * scaleY;
           const innerRight = Math.max(
-            pr.left + parent.clientLeft * scaleX,
+            basePadLeft,
             pr.right - borderRight * scaleX,
           );
           const innerBottom = Math.max(
-            pr.top + parent.clientTop * scaleY,
+            basePadTop,
             pr.bottom - borderBottom * scaleY,
           );
           // Scale layout clientWidth/clientHeight into viewport coordinates so
           // scaled ancestors clip accurately while still excluding classic
           // scrollbars and collapsing to 0 when the padding box is 0px.
-          padRight =
-            Math.min(
-              pr.left + (parent.clientLeft + parent.clientWidth) * scaleX,
-              innerRight,
-            ) + marginX;
-          padBottom =
-            Math.min(
-              pr.top + (parent.clientTop + parent.clientHeight) * scaleY,
-              innerBottom,
-            ) + marginY;
+          const basePadRight = Math.min(
+            basePadLeft + parent.clientWidth * scaleX,
+            innerRight,
+          );
+          const basePadBottom = Math.min(
+            basePadTop + parent.clientHeight * scaleY,
+            innerBottom,
+          );
+
+          padLeft = basePadLeft;
+          padTop = basePadTop;
+          padRight = basePadRight;
+          padBottom = basePadBottom;
+
+          if (pStyle.overflowX === "clip" || pStyle.overflowY === "clip") {
+            const clipMargin = parseOverflowClipMargin(pStyle);
+            let refLeft = basePadLeft;
+            let refTop = basePadTop;
+            let refRight = basePadRight;
+            let refBottom = basePadBottom;
+            if (clipMargin.box === "border-box") {
+              refLeft = pr.left;
+              refTop = pr.top;
+              refRight = pr.right;
+              refBottom = pr.bottom;
+            } else if (clipMargin.box === "content-box") {
+              const pLeft = (parseFloat(pStyle.paddingLeft) || 0) * scaleX;
+              const pTop = (parseFloat(pStyle.paddingTop) || 0) * scaleY;
+              const pRight = (parseFloat(pStyle.paddingRight) || 0) * scaleX;
+              const pBottom = (parseFloat(pStyle.paddingBottom) || 0) * scaleY;
+              refLeft = basePadLeft + pLeft;
+              refTop = basePadTop + pTop;
+              refRight = Math.max(refLeft, basePadRight - pRight);
+              refBottom = Math.max(refTop, basePadBottom - pBottom);
+            }
+            if (pStyle.overflowX === "clip") {
+              padLeft = refLeft - clipMargin.px * scaleX;
+              padRight = refRight + clipMargin.px * scaleX;
+            }
+            if (pStyle.overflowY === "clip") {
+              padTop = refTop - clipMargin.px * scaleY;
+              padBottom = refBottom + clipMargin.px * scaleY;
+            }
+          }
         }
 
         if (!rotated || (clipsX && clipsY)) {
