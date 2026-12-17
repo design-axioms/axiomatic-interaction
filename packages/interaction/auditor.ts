@@ -907,49 +907,53 @@ function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
 
 const CLIPPING_OVERFLOW_VALUES = new Set(["hidden", "clip", "scroll", "auto"]);
 
-function establishesAbsoluteContainingBlock(
-  el: Element,
-  style: CSSStyleDeclaration,
-): boolean {
-  if (style.position !== "static") return true;
-  if (style.transform !== "none" || style.perspective !== "none") return true;
-  if (style.filter !== "none" || style.backdropFilter !== "none") return true;
-  const willChange = style.willChange;
-  if (
-    willChange &&
-    willChange !== "auto" &&
-    /(?:^|,\s*)(?:transform|perspective|filter|backdrop-filter)(?:\s*,|$)/.test(
-      willChange,
-    )
-  ) {
-    return true;
-  }
-  const contain = style.contain;
-  if (
-    contain &&
-    contain !== "none" &&
-    /\b(?:layout|paint|strict|content)\b/.test(contain)
-  ) {
-    return true;
-  }
-  const containerType = style.containerType;
-  if (containerType && containerType !== "normal") return true;
-  return el === el.ownerDocument.documentElement;
+function generatesTransformableBox(style: CSSStyleDeclaration): boolean {
+  // CSS Transforms Level 1: non-replaced inline boxes, `display: contents`,
+  // and internal table column/column-group boxes are not transformable.
+  const d = style.display;
+  return (
+    d !== "contents" &&
+    d !== "inline" &&
+    d !== "table-column" &&
+    d !== "table-column-group"
+  );
+}
+
+function hasIndependentTransform(style: CSSStyleDeclaration): boolean {
+  const translate = style.getPropertyValue("translate").trim();
+  const scale = style.getPropertyValue("scale").trim();
+  const rotate = style.getPropertyValue("rotate").trim();
+  return (
+    (translate !== "" && translate !== "none") ||
+    (scale !== "" && scale !== "none") ||
+    (rotate !== "" && rotate !== "none")
+  );
 }
 
 function establishesFixedContainingBlock(
   el: Element,
   style: CSSStyleDeclaration,
 ): boolean {
-  if (style.transform !== "none" || style.perspective !== "none") return true;
+  if (el === el.ownerDocument.documentElement) return true;
+  if (style.display === "contents") return false;
+  if (
+    generatesTransformableBox(style) &&
+    (style.transform !== "none" ||
+      style.perspective !== "none" ||
+      hasIndependentTransform(style))
+  ) {
+    return true;
+  }
   if (style.filter !== "none" || style.backdropFilter !== "none") return true;
   const willChange = style.willChange;
   if (
     willChange &&
     willChange !== "auto" &&
-    /(?:^|,\s*)(?:transform|perspective|filter|backdrop-filter)(?:\s*,|$)/.test(
-      willChange,
-    )
+    ((generatesTransformableBox(style) &&
+      /(?:^|,\s*)(?:transform|translate|scale|rotate|perspective)(?:\s*,|$)/.test(
+        willChange,
+      )) ||
+      /(?:^|,\s*)(?:filter|backdrop-filter)(?:\s*,|$)/.test(willChange))
   ) {
     return true;
   }
@@ -961,7 +965,21 @@ function establishesFixedContainingBlock(
   ) {
     return true;
   }
-  return el === el.ownerDocument.documentElement;
+  const contentVisibility = style.getPropertyValue("content-visibility").trim();
+  if (contentVisibility === "auto" || contentVisibility === "hidden") {
+    return true;
+  }
+  return false;
+}
+
+function establishesAbsoluteContainingBlock(
+  el: Element,
+  style: CSSStyleDeclaration,
+): boolean {
+  if (el === el.ownerDocument.documentElement) return true;
+  if (style.display === "contents") return false;
+  if (style.position !== "static") return true;
+  return establishesFixedContainingBlock(el, style);
 }
 
 function isInTopLayer(el: Element): boolean {
@@ -977,10 +995,90 @@ const NON_CLIPPING_DISPLAY_VALUES = new Set([
   "inline",
   "ruby",
   "ruby-text",
+  "table-row-group",
+  "table-header-group",
+  "table-footer-group",
+  "table-row",
+  "table-column-group",
+  "table-column",
 ]);
 
 function generatesOverflowClipBox(style: CSSStyleDeclaration): boolean {
   return !NON_CLIPPING_DISPLAY_VALUES.has(style.display);
+}
+
+function hasNonAxisAlignedTransform(style: CSSStyleDeclaration): boolean {
+  if (!generatesTransformableBox(style)) return false;
+  const rotate = style.getPropertyValue("rotate").trim();
+  if (rotate && rotate !== "none") {
+    const angleMatch = /^(-?\d+(?:\.\d+)?)(deg|rad|grad|turn)$/.exec(rotate);
+    if (!angleMatch) {
+      // 3D axis rotation (`x 45deg`, `1 1 0 30deg`, etc.)
+      return true;
+    }
+    const val = Number(angleMatch[1]);
+    const unit = angleMatch[2];
+    const deg =
+      unit === "deg"
+        ? val
+        : unit === "rad"
+          ? (val * 180) / Math.PI
+          : unit === "grad"
+            ? val * 0.9
+            : val * 360;
+    const mod180 = Math.abs(((deg % 180) + 180) % 180);
+    if (mod180 > 1e-3 && Math.abs(mod180 - 180) > 1e-3) {
+      return true;
+    }
+  }
+  const t = style.transform;
+  if (!t || t === "none") return false;
+  const m2d = /^matrix\(\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),/.exec(t);
+  if (m2d) {
+    const b = Number(m2d[2]);
+    const c = Number(m2d[3]);
+    return Math.abs(b) > 1e-4 || Math.abs(c) > 1e-4;
+  }
+  // 3D transforms (`matrix3d(...)`) generally rotate/project off-axis.
+  return t.startsWith("matrix3d(");
+}
+
+function hasTransformedOrRotatedAncestor(
+  el: Element,
+  view: Window,
+  docEl: Element,
+): boolean {
+  let node: Element | null = el;
+  while (node && node !== docEl) {
+    if (hasNonAxisAlignedTransform(view.getComputedStyle(node))) {
+      return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+interface OverflowClipMargin {
+  readonly box: "content-box" | "padding-box" | "border-box";
+  readonly px: number;
+}
+
+function parseOverflowClipMargin(
+  style: CSSStyleDeclaration,
+): OverflowClipMargin {
+  const raw = style.getPropertyValue("overflow-clip-margin").trim();
+  if (!raw) return { box: "padding-box", px: 0 };
+  const box: OverflowClipMargin["box"] = raw.includes("content-box")
+    ? "content-box"
+    : raw.includes("border-box")
+      ? "border-box"
+      : "padding-box";
+  const pxMatch = /(-?\d+(?:\.\d+)?)px/.exec(raw);
+  const parsed = pxMatch ? Number(pxMatch[1]) : 0;
+  return {
+    box,
+    px: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+  };
 }
 
 interface AncestorClipBox {
@@ -1040,39 +1138,94 @@ function collectClippingAncestors(el: HTMLElement): readonly AncestorClipBox[] {
       const clipsY = CLIPPING_OVERFLOW_VALUES.has(pStyle.overflowY);
       if (clipsX || clipsY) {
         const pr = parent.getBoundingClientRect();
-        const layoutWidth =
-          parent instanceof HTMLElement ? parent.offsetWidth : pr.width;
-        const layoutHeight =
-          parent instanceof HTMLElement ? parent.offsetHeight : pr.height;
-        const scaleX = layoutWidth > 0 ? pr.width / layoutWidth : 1;
-        const scaleY = layoutHeight > 0 ? pr.height / layoutHeight : 1;
+        const rotated = hasTransformedOrRotatedAncestor(parent, view, docEl);
+        let padLeft = pr.left;
+        let padTop = pr.top;
+        let padRight = pr.right;
+        let padBottom = pr.bottom;
 
-        const borderRight = parseFloat(pStyle.borderRightWidth) || 0;
-        const borderBottom = parseFloat(pStyle.borderBottomWidth) || 0;
-        const padLeft = pr.left + parent.clientLeft * scaleX;
-        const padTop = pr.top + parent.clientTop * scaleY;
-        const innerRight = Math.max(padLeft, pr.right - borderRight * scaleX);
-        const innerBottom = Math.max(padTop, pr.bottom - borderBottom * scaleY);
-        // Scale layout clientWidth/clientHeight into viewport coordinates so
-        // transformed ancestors clip accurately while still excluding classic
-        // scrollbars and collapsing to 0 when the padding box is 0px.
-        const padRight = Math.min(
-          padLeft + parent.clientWidth * scaleX,
-          innerRight,
-        );
-        const padBottom = Math.min(
-          padTop + parent.clientHeight * scaleY,
-          innerBottom,
-        );
-        clippers.push({
-          el: parent,
-          clipsX,
-          clipsY,
-          left: padLeft,
-          top: padTop,
-          right: padRight,
-          bottom: padBottom,
-        });
+        // Under rotation/skew/3D transforms, layout axes no longer map to
+        // viewport X/Y, so `pr` (the transformed bounding box) is the safest
+        // conservative clip envelope; avoid shrinking or applying single-axis
+        // clips on the wrong screen axis.
+        if (!rotated && parent instanceof HTMLElement) {
+          const layoutWidth = parent.offsetWidth;
+          const layoutHeight = parent.offsetHeight;
+          const scaleX = layoutWidth > 0 ? pr.width / layoutWidth : 1;
+          const scaleY = layoutHeight > 0 ? pr.height / layoutHeight : 1;
+
+          const borderRight = parseFloat(pStyle.borderRightWidth) || 0;
+          const borderBottom = parseFloat(pStyle.borderBottomWidth) || 0;
+          const basePadLeft = pr.left + parent.clientLeft * scaleX;
+          const basePadTop = pr.top + parent.clientTop * scaleY;
+          const innerRight = Math.max(
+            basePadLeft,
+            pr.right - borderRight * scaleX,
+          );
+          const innerBottom = Math.max(
+            basePadTop,
+            pr.bottom - borderBottom * scaleY,
+          );
+          // Scale layout clientWidth/clientHeight into viewport coordinates so
+          // scaled ancestors clip accurately while still excluding classic
+          // scrollbars and collapsing to 0 when the padding box is 0px.
+          const basePadRight = Math.min(
+            basePadLeft + parent.clientWidth * scaleX,
+            innerRight,
+          );
+          const basePadBottom = Math.min(
+            basePadTop + parent.clientHeight * scaleY,
+            innerBottom,
+          );
+
+          padLeft = basePadLeft;
+          padTop = basePadTop;
+          padRight = basePadRight;
+          padBottom = basePadBottom;
+
+          if (pStyle.overflowX === "clip" || pStyle.overflowY === "clip") {
+            const clipMargin = parseOverflowClipMargin(pStyle);
+            let refLeft = basePadLeft;
+            let refTop = basePadTop;
+            let refRight = basePadRight;
+            let refBottom = basePadBottom;
+            if (clipMargin.box === "border-box") {
+              refLeft = pr.left;
+              refTop = pr.top;
+              refRight = pr.right;
+              refBottom = pr.bottom;
+            } else if (clipMargin.box === "content-box") {
+              const pLeft = (parseFloat(pStyle.paddingLeft) || 0) * scaleX;
+              const pTop = (parseFloat(pStyle.paddingTop) || 0) * scaleY;
+              const pRight = (parseFloat(pStyle.paddingRight) || 0) * scaleX;
+              const pBottom = (parseFloat(pStyle.paddingBottom) || 0) * scaleY;
+              refLeft = basePadLeft + pLeft;
+              refTop = basePadTop + pTop;
+              refRight = Math.max(refLeft, basePadRight - pRight);
+              refBottom = Math.max(refTop, basePadBottom - pBottom);
+            }
+            if (pStyle.overflowX === "clip") {
+              padLeft = refLeft - clipMargin.px * scaleX;
+              padRight = refRight + clipMargin.px * scaleX;
+            }
+            if (pStyle.overflowY === "clip") {
+              padTop = refTop - clipMargin.px * scaleY;
+              padBottom = refBottom + clipMargin.px * scaleY;
+            }
+          }
+        }
+
+        if (!rotated || (clipsX && clipsY)) {
+          clippers.push({
+            el: parent,
+            clipsX,
+            clipsY,
+            left: padLeft,
+            top: padTop,
+            right: padRight,
+            bottom: padBottom,
+          });
+        }
       }
     }
 
@@ -1139,9 +1292,8 @@ function clipRectByExclusiveAncestors(
  * - `hardFailures` (`normative-spec`): overlapping sibling interactive rects
  *   (>1.5px on both axes, clipped against non-shared overflow/scroll ancestors)
  *   or WCAG 2.5.8 (<24px without 24px circle clearance).
- * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis),
- *   crowded pairs (center distance <56px and edge gap <12px), and
- *   `[data-axm-attachment="tight"]` enclosing 2+ interactive siblings.
+ * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis)
+ *   and crowded pairs (center distance <56px and edge gap <12px).
  */
 export function computeTargetSeparation(
   stageEl: Element,
