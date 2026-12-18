@@ -14,6 +14,8 @@
 import {
   CONTAINER_NON_INTERACTIVE_ROLES,
   INTERACTIVE_SELECTOR,
+  attachElementHandle,
+  describeElement,
   getAccessibleName,
   getEffectiveRole,
   isAriaDisabled,
@@ -41,6 +43,7 @@ import {
 import {
   AUDIT_RULES,
   type AuditCategory,
+  type AuditFinding,
   type AuditResultItem,
   type AuditRuleId,
   type AuditRuleMeta,
@@ -54,6 +57,7 @@ import {
   type RecoveredOverlay,
   type RecoveredRegion,
   type RecoveredStop,
+  type SerializedAuditFinding,
   type SerializedAuditSnapshot,
   type SerializedOverlay,
   type SerializedRegion,
@@ -73,6 +77,7 @@ export {
   computeSpatialNavNext,
   computeSwitchScanStats,
   computeTargetSeparation,
+  describeElement,
   getAccessibleName,
   getEffectiveRole,
   isAriaDisabled,
@@ -85,6 +90,7 @@ export {
 
 export type {
   AuditCategory,
+  AuditFinding,
   AuditResultItem,
   AuditRuleId,
   AuditRuleMeta,
@@ -98,6 +104,7 @@ export type {
   RecoveredOverlay,
   RecoveredRegion,
   RecoveredStop,
+  SerializedAuditFinding,
   SerializedAuditSnapshot,
   SerializedOverlay,
   SerializedRegion,
@@ -154,6 +161,16 @@ export function auditSnapshot(
   }
 
   const results: AuditResultItem[] = [];
+  const findings: AuditFinding[] = [];
+  const doc = stageEl.ownerDocument;
+  const stageSelector = describeElement(stageEl);
+
+  const pushFinding = (
+    finding: Omit<AuditFinding, "el">,
+    el?: Element,
+  ): void => {
+    findings.push(attachElementHandle({ ...finding }, el));
+  };
 
   // 1. no-nested-interactive (normative-spec)
   const nestedViolations: string[] = [];
@@ -167,8 +184,27 @@ export function auditSnapshot(
     let anc: HTMLElement | null = stop.el.parentElement;
     while (anc && stageEl.contains(anc) && anc !== stageEl) {
       if (isElementVisible(anc) && isInteractiveNestingAncestor(anc)) {
-        nestedViolations.push(
-          `${stop.accName || stop.tag} inside ${getAccessibleName(anc) || anc.tagName.toLowerCase()}`,
+        const childLabel = stop.accName || stop.tag;
+        const ancLabel = getAccessibleName(anc) || anc.tagName.toLowerCase();
+        const desc = `${childLabel} inside ${ancLabel}`;
+        nestedViolations.push(desc);
+        pushFinding(
+          {
+            rule: "no-nested-interactive",
+            subrule: "nested-interactive",
+            severity: "error",
+            category: "normative-spec",
+            scope: "static",
+            selector: describeElement(stop.el),
+            label: desc,
+            message: `Nested interactive control: ${desc}.`,
+            evidence: {
+              ancestorSelector: describeElement(anc),
+              ancestorLabel: ancLabel,
+              childRole: stop.role,
+            },
+          },
+          stop.el,
         );
         break;
       }
@@ -196,6 +232,73 @@ export function auditSnapshot(
   );
   const labelSwaps = observed.labelSwapInvokes ?? [];
   const pointerSuspects = surface.pointerCursorSuspects;
+  for (const s of nonSemantic) {
+    const label = s.accName || s.tag;
+    pushFinding(
+      {
+        rule: "semantic-controls-and-toggles",
+        subrule: "non-semantic-control",
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: describeElement(s.el),
+        label,
+        message:
+          s.nonSemanticReason ??
+          `Non-semantic interactive element (<${s.tag}>).`,
+        evidence: { tag: s.tag, role: s.role },
+      },
+      s.el,
+    );
+  }
+  for (const s of doubleNeg) {
+    const label = s.accName || s.tag;
+    pushFinding(
+      {
+        rule: "semantic-controls-and-toggles",
+        subrule: "double-negative-toggle",
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: describeElement(s.el),
+        label,
+        message: `Double-negative toggle ("${s.accName}" + aria-pressed="true").`,
+        evidence: { accName: s.accName, pressed: s.pressed },
+      },
+      s.el,
+    );
+  }
+  for (const swap of labelSwaps) {
+    pushFinding(
+      {
+        rule: "semantic-controls-and-toggles",
+        subrule: "label-swap-toggle",
+        severity: "warning",
+        category: "normative-spec",
+        scope: "behavioral",
+        selector: stageSelector,
+        label: swap,
+        message: `Label-swapping button without aria-pressed (${swap}): mutates accessible name on activation.`,
+      },
+      stageEl,
+    );
+  }
+  for (const suspect of pointerSuspects) {
+    const label = getAccessibleName(suspect) || suspect.tagName.toLowerCase();
+    pushFinding(
+      {
+        rule: "semantic-controls-and-toggles",
+        subrule: "pointer-cursor-suspect",
+        severity: "warning",
+        category: "normative-spec",
+        scope: "static",
+        selector: describeElement(suspect),
+        label,
+        message: `Leaf non-interactive element with cursor: pointer ("${label}") — verify native <button>/<a href> activation.`,
+      },
+      suspect,
+    );
+  }
   let semanticStatus: AuditStatus = "pass";
   let semanticDetail =
     "Interactive controls use native HTML semantics and non-inverted toggle labels.";
@@ -241,6 +344,41 @@ export function auditSnapshot(
   const customOverlays = openOverlays.filter(
     (o) => o.closeChannel === "custom-non-native",
   );
+  for (const ov of customOverlays) {
+    const label = ov.id || ov.tag;
+    pushFinding(
+      {
+        rule: "native-close-request",
+        subrule: "custom-overlay",
+        severity: "error",
+        category: "axiomatic-policy",
+        scope: "static",
+        selector: describeElement(ov.el),
+        label,
+        message: `Open custom overlay (${label}) bypasses native <dialog> / [popover="auto"].`,
+        evidence: { closeChannel: ov.closeChannel, modal: ov.modal },
+      },
+      ov.el,
+    );
+  }
+  if (observed.closeRequestFailed) {
+    const targetOverlay = openOverlays[openOverlays.length - 1];
+    pushFinding(
+      {
+        rule: "native-close-request",
+        subrule: "close-request-ignored",
+        severity: "error",
+        category: "axiomatic-policy",
+        scope: "behavioral",
+        selector: targetOverlay
+          ? describeElement(targetOverlay.el)
+          : stageSelector,
+        label: targetOverlay?.id || targetOverlay?.tag || "overlay",
+        message: "Overlay ignored modality-agnostic CloseRequest dismissal.",
+      },
+      targetOverlay?.el ?? stageEl,
+    );
+  }
   let closeStatus: AuditStatus;
   let closeDetail: string;
   if (customOverlays.length || observed.closeRequestFailed) {
@@ -275,6 +413,19 @@ export function auditSnapshot(
     exploreStatus = "fail";
     exploreDetail =
       "Focus traversal mutated selection/toggle state via script without explicit activation.";
+    pushFinding(
+      {
+        rule: "explore-without-commit",
+        subrule: "committed-on-explore",
+        severity: "error",
+        category: "axiomatic-policy",
+        scope: "behavioral",
+        selector: stageSelector,
+        label: "focus traversal",
+        message: exploreDetail,
+      },
+      stageEl,
+    );
   } else if (observed.exploreWithoutCommitVerified) {
     exploreStatus = "pass";
     exploreDetail =
@@ -299,6 +450,19 @@ export function auditSnapshot(
   if (observed.stateSurvivalFailed) {
     resizeStatus = "fail";
     resizeDetail = observed.stateSurvivalFailed;
+    pushFinding(
+      {
+        rule: "state-survives-resize",
+        subrule: "state-drift-on-resize",
+        severity: "error",
+        category: "axiomatic-policy",
+        scope: "behavioral",
+        selector: stageSelector,
+        label: "viewport resize",
+        message: resizeDetail,
+      },
+      stageEl,
+    );
   } else if (observed.stateSurvivalVerified) {
     resizeStatus = "pass";
     resizeDetail =
@@ -318,6 +482,38 @@ export function auditSnapshot(
 
   // 6. focus-survives-close (normative-spec — NO evidence-free PASS)
   const uncontainedModals = openOverlays.filter((o) => o.modal && !o.contained);
+  for (const ov of uncontainedModals) {
+    const label = ov.id || ov.tag;
+    pushFinding(
+      {
+        rule: "focus-survives-close",
+        subrule: "uncontained-modal",
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: describeElement(ov.el),
+        label,
+        message: `Open modal (${label}) lacks top-layer :modal or background [inert] containment.`,
+      },
+      ov.el,
+    );
+  }
+  if (observed.focusDroppedToBody) {
+    pushFinding(
+      {
+        rule: "focus-survives-close",
+        subrule: "focus-dropped-to-body",
+        severity: "error",
+        category: "normative-spec",
+        scope: "behavioral",
+        selector: stageSelector,
+        label: "focus recovery",
+        message:
+          "Dismissal or boundary operation dropped focus to document.body.",
+      },
+      stageEl,
+    );
+  }
   let focusStatus: AuditStatus;
   let focusDetail: string;
   if (observed.focusDroppedToBody || uncontainedModals.length) {
@@ -348,6 +544,36 @@ export function auditSnapshot(
   });
 
   // 7. pointer-drag-parity (normative-spec, static scope only)
+  for (const item of dmScan.failureItems) {
+    pushFinding(
+      {
+        rule: "pointer-drag-parity",
+        subrule: item.subrule,
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: item.selector,
+        label: item.label,
+        message: item.detail,
+      },
+      item.el,
+    );
+  }
+  for (const item of dmScan.warningItems) {
+    pushFinding(
+      {
+        rule: "pointer-drag-parity",
+        subrule: item.subrule,
+        severity: "warning",
+        category: "normative-spec",
+        scope: "static",
+        selector: item.selector,
+        label: item.label,
+        message: item.detail,
+      },
+      item.el,
+    );
+  }
   let parityStatus: AuditStatus = "pass";
   let parityDetail =
     "Static structural parity checks clean (no role='application', drag-only handles, or hover-only interactive reveals; IME composition requires live testing).";
@@ -368,6 +594,103 @@ export function auditSnapshot(
   });
 
   // 8. hash-target-visible (normative-spec)
+  const findHashLink = (fragment: string): Element | undefined => {
+    for (const a of stageEl.querySelectorAll("a[href^='#']")) {
+      const raw = (a.getAttribute("href") ?? "").slice(1);
+      if (raw === fragment) return a;
+      try {
+        if (decodeURIComponent(raw) === fragment) return a;
+      } catch {
+        // Malformed fragment already handled by exact raw match above.
+      }
+    }
+    return undefined;
+  };
+  for (const frag of hashAudit.malformedFragments) {
+    const linkEl = findHashLink(frag);
+    pushFinding(
+      {
+        rule: "hash-target-visible",
+        subrule: "malformed-fragment",
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: linkEl ? describeElement(linkEl) : stageSelector,
+        label: `#${frag}`,
+        message: `Malformed #hash fragment: #${frag}.`,
+        evidence: { fragment: frag },
+      },
+      linkEl ?? stageEl,
+    );
+  }
+  for (const id of hashAudit.missingTargets) {
+    const linkEl = findHashLink(id);
+    pushFinding(
+      {
+        rule: "hash-target-visible",
+        subrule: "missing-target",
+        severity: "error",
+        category: "normative-spec",
+        scope: "static",
+        selector: linkEl ? describeElement(linkEl) : stageSelector,
+        label: `#${id}`,
+        message: `Missing #hash target: #${id}.`,
+        evidence: { targetId: id },
+      },
+      linkEl ?? stageEl,
+    );
+  }
+  for (const id of hashAudit.nonFocusableTargets) {
+    const targetEl = doc.getElementById(id) ?? undefined;
+    pushFinding(
+      {
+        rule: "hash-target-visible",
+        subrule: "non-focusable-target",
+        severity: "warning",
+        category: "normative-spec",
+        scope: "static",
+        selector: targetEl ? describeElement(targetEl) : `#${id}`,
+        label: `#${id}`,
+        message: `Non-focusable #hash target: #${id} (add tabindex="-1").`,
+        evidence: { targetId: id },
+      },
+      targetEl,
+    );
+  }
+  for (const id of hashAudit.missingArrivalStyle) {
+    const targetEl = doc.getElementById(id) ?? undefined;
+    pushFinding(
+      {
+        rule: "hash-target-visible",
+        subrule: "missing-arrival-style",
+        severity: "warning",
+        category: "normative-spec",
+        scope: "static",
+        selector: targetEl ? describeElement(targetEl) : `#${id}`,
+        label: `#${id}`,
+        message: `Negative-tabindex #hash target (#${id}) lacks visible :target, :target:focus, :focus-visible, or :focus styling.`,
+        evidence: { targetId: id },
+      },
+      targetEl,
+    );
+  }
+  for (const id of hashAudit.missingScrollMargin) {
+    const targetEl = doc.getElementById(id) ?? undefined;
+    pushFinding(
+      {
+        rule: "hash-target-visible",
+        subrule: "missing-scroll-margin",
+        severity: "warning",
+        category: "normative-spec",
+        scope: "static",
+        selector: targetEl ? describeElement(targetEl) : `#${id}`,
+        label: `#${id}`,
+        message: `WCAG 2.4.11 advisory: #hash target (#${id}) lacks scroll-margin-block-start under a fixed/sticky header.`,
+        evidence: { targetId: id },
+      },
+      targetEl,
+    );
+  }
   const hashIssues: string[] = [];
   if (hashAudit.malformedFragments.length > 0) {
     hashIssues.push(
@@ -431,6 +754,38 @@ export function auditSnapshot(
   });
 
   // 9. target-size-minimum (normative-spec for hard fails, model-advisory for coarse warns)
+  for (const issue of spacing.hardFailures) {
+    pushFinding(
+      {
+        rule: "target-size-minimum",
+        subrule: issue.type,
+        severity: "error",
+        category: issue.category,
+        scope: "static",
+        selector: describeElement(issue.el),
+        label: issue.label,
+        message: `${issue.label}: ${issue.detail}`,
+        evidence: { tier: issue.tier, type: issue.type },
+      },
+      issue.el,
+    );
+  }
+  for (const issue of spacing.coarseWarnings) {
+    pushFinding(
+      {
+        rule: "target-size-minimum",
+        subrule: issue.type,
+        severity: "warning",
+        category: issue.category,
+        scope: "static",
+        selector: describeElement(issue.el),
+        label: issue.label,
+        message: `${issue.label}: ${issue.detail}`,
+        evidence: { tier: issue.tier, type: issue.type },
+      },
+      issue.el,
+    );
+  }
   let spacingStatus: AuditStatus = "pass";
   let spacingDetail = `Target separation clean across ${spacing.totalStops} interactive stop(s) (0 overlaps, 0 WCAG 2.5.8 failures, 0 coarse advisories).`;
   const firstHard = spacing.hardFailures[0];
@@ -462,6 +817,20 @@ export function auditSnapshot(
   if (mutated) {
     readOnlyStatus = "fail";
     readOnlyDetail = `Audit mutated inspected DOM (${observedMutations} MutationObserver record(s)).`;
+    pushFinding(
+      {
+        rule: "read-only-audit",
+        subrule: "dom-mutated",
+        severity: "error",
+        category: "axiomatic-policy",
+        scope: "static",
+        selector: stageSelector,
+        label: "read-only audit",
+        message: readOnlyDetail,
+        evidence: { observedMutations },
+      },
+      stageEl,
+    );
   } else if (observerSupported || observed.observerMutatedDom === false) {
     readOnlyStatus = "pass";
     readOnlyDetail =
@@ -483,6 +852,7 @@ export function auditSnapshot(
   return {
     surface,
     results,
+    findings,
     spacing,
     hashAudit,
     switchStats,
@@ -527,6 +897,7 @@ export function serializeAuditSnapshot(
       notProbed,
     },
     results: snapshot.results.map((r) => ({ ...r })),
+    findings: snapshot.findings.map(({ el: _el, ...rest }) => ({ ...rest })),
     hardFailures: snapshot.spacing.hardFailures.map((issue) => ({
       tier: issue.tier,
       category: issue.category,

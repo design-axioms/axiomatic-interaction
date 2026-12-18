@@ -191,6 +191,13 @@ export function isElementVisible(
   el: Element | null | undefined,
 ): el is HTMLElement {
   if (!el || !el.isConnected) return false;
+  if (
+    el.tagName === "AXM-DEVTOOLS" ||
+    el.hasAttribute("data-axm-mechanical") ||
+    el.closest("axm-devtools, [data-axm-mechanical]") !== null
+  ) {
+    return false;
+  }
   const view = el.ownerDocument?.defaultView;
   const HtmlCtor = view?.HTMLElement ?? HTMLElement;
   if (!(el instanceof HtmlCtor)) return false;
@@ -207,6 +214,33 @@ export function isElementVisible(
   }
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
+}
+
+/** Builds a concise, human-readable CSS selector for an element. */
+export function describeElement(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  if (el.id) return `${tag}#${el.id}`;
+  const classes = Array.from(el.classList)
+    .filter((c) => !c.startsWith("s-") && !c.startsWith("svelte-"))
+    .slice(0, 2);
+  const axm = el.getAttribute("data-axm");
+  const base = classes.length > 0 ? `${tag}.${classes.join(".")}` : tag;
+  return axm ? `${base}[data-axm="${axm}"]` : base;
+}
+
+/** Attaches a non-enumerable `el` reference so JSON serialization and deep equality stay clean. */
+export function attachElementHandle<T extends object>(
+  target: T,
+  el: Element | undefined,
+): T {
+  if (el) {
+    Object.defineProperty(target, "el", {
+      value: el,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return target;
 }
 
 export function getEffectiveRole(el: Element): string {

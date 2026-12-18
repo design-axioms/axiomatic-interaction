@@ -963,5 +963,129 @@ test.describe("Playwright Harness audit(page, opts)", () => {
     expect(report.passed).toBe(true);
     expect(report.domUnchanged).toBe(true);
     expect(report.counts.stops).toBe(1);
+    expect(report.findings).toEqual([]);
+  });
+
+  test("auditSnapshot emits per-element findings with exact selectors and non-enumerable element handles, while excluding <axm-devtools> and [data-axm-mechanical]", async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            .tiny-btn { width: 14px; height: 14px; padding: 0; border: 0; }
+            .drag-only { width: 40px; height: 40px; cursor: ew-resize; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <button id="outer-btn" type="button" style="min-width:44px;min-height:44px">
+              Outer <a id="nested-link" href="#missing-dest">Nested</a>
+            </button>
+            <div id="fake-btn" onclick="void 0" style="width:44px;height:44px">Fake click</div>
+            <div id="drag-rail" class="drag-only">Resize</div>
+            <div style="display:flex;gap:0;margin-top:40px">
+              <button id="tiny-a" class="tiny-btn" type="button">A</button>
+              <button id="tiny-b" class="tiny-btn" type="button">B</button>
+            </div>
+          </main>
+          <axm-devtools><button type="button" style="width:10px;height:10px">Overlay</button></axm-devtools>
+          <div data-axm-mechanical="true"><button type="button" style="width:10px;height:10px">Mech</button></div>
+        </body>
+      </html>
+    `);
+
+    const report = await audit(page);
+    expect(report.passed).toBe(false);
+
+    // Per-element attribution across every violated static rule
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "no-nested-interactive" && f.selector === "a#nested-link",
+      ),
+    ).toBe(true);
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "semantic-controls-and-toggles" &&
+          f.selector === "div#fake-btn",
+      ),
+    ).toBe(true);
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "pointer-drag-parity" && f.selector === "div#drag-rail",
+      ),
+    ).toBe(true);
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "hash-target-visible" &&
+          f.subrule === "missing-target" &&
+          f.selector === "a#nested-link",
+      ),
+    ).toBe(true);
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "target-size-minimum" &&
+          f.subrule === "wcag-258" &&
+          f.selector === "button#tiny-a",
+      ),
+    ).toBe(true);
+    expect(
+      report.findings.some(
+        (f) =>
+          f.rule === "target-size-minimum" &&
+          f.subrule === "wcag-258" &&
+          f.selector === "button#tiny-b",
+      ),
+    ).toBe(true);
+
+    // Neither <axm-devtools> nor [data-axm-mechanical] controls should pollute stops or findings.
+    expect(
+      report.stops.some((s) => s.accName === "Overlay" || s.accName === "Mech"),
+    ).toBe(false);
+    expect(
+      report.findings.some(
+        (f) => f.label.includes("Overlay") || f.label.includes("Mech"),
+      ),
+    ).toBe(false);
+
+    // Live in-page snapshot attaches non-enumerable `el` handles pointing at the exact DOM node
+    const liveHandles = await page.evaluate(() => {
+      const api = (
+        window as unknown as {
+          __axmLoadedAuditor: {
+            auditSnapshot: (root: Element) => {
+              findings: Array<{
+                rule: string;
+                selector: string;
+                el?: Element;
+              }>;
+            };
+          };
+        }
+      ).__axmLoadedAuditor;
+      const snap = api.auditSnapshot(document.body);
+      const nested = snap.findings.find(
+        (f) => f.rule === "no-nested-interactive",
+      );
+      const drag = snap.findings.find((f) => f.rule === "pointer-drag-parity");
+      return {
+        nestedElMatches: nested?.el === document.getElementById("nested-link"),
+        nestedElEnumerable: nested
+          ? Object.prototype.propertyIsEnumerable.call(nested, "el")
+          : null,
+        dragElMatches: drag?.el === document.getElementById("drag-rail"),
+      };
+    });
+    expect(liveHandles).toEqual({
+      nestedElMatches: true,
+      nestedElEnumerable: false,
+      dragElMatches: true,
+    });
   });
 });

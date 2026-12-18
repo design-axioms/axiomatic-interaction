@@ -260,9 +260,40 @@ export interface ObservedRuntimeEvidence {
   readonly observerMutatedDom?: boolean | undefined;
 }
 
+export interface AuditFinding {
+  readonly rule: AuditRuleId;
+  readonly subrule: string;
+  readonly severity: "error" | "warning";
+  readonly category: AuditCategory;
+  readonly scope: AuditScope;
+  readonly selector: string;
+  readonly label: string;
+  readonly message: string;
+  readonly evidence?: Record<string, unknown>;
+  /**
+   * Optional live DOM element reference attached as a non-enumerable property
+   * inside same-document snapshots so overlays like `<axm-devtools>` highlight
+   * the exact node without leaking DOM handles into JSON / IPC.
+   */
+  readonly el?: Element;
+}
+
+export interface SerializedAuditFinding {
+  readonly rule: AuditRuleId;
+  readonly subrule: string;
+  readonly severity: "error" | "warning";
+  readonly category: AuditCategory;
+  readonly scope: AuditScope;
+  readonly selector: string;
+  readonly label: string;
+  readonly message: string;
+  readonly evidence?: Record<string, unknown>;
+}
+
 export interface AuditSnapshotResult {
   readonly surface: AuditSurface;
   readonly results: AuditResultItem[];
+  readonly findings: AuditFinding[];
   readonly spacing: TargetSeparationResult;
   readonly hashAudit: HashDestinationAudit;
   readonly switchStats: SwitchScanStats;
@@ -282,6 +313,7 @@ export interface SerializedAuditSnapshot {
     readonly notProbed: number;
   };
   readonly results: AuditResultItem[];
+  readonly findings: SerializedAuditFinding[];
   readonly hardFailures: SerializedSpacingIssue[];
   readonly coarseWarnings: SerializedSpacingIssue[];
   readonly hashAudit: HashDestinationAudit;
