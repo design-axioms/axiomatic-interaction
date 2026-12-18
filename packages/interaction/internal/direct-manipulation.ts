@@ -6,6 +6,7 @@
 import {
   INTERACTIVE_ROLES,
   INTERACTIVE_SELECTOR,
+  describeElement,
   getAccessibleName,
   getAllStyleSheets,
   getEffectiveRole,
@@ -26,9 +27,25 @@ const RESIZE_CURSORS = new Set([
 const MOVE_LABEL_RE =
   /\b(move|reorder|earlier|later|swap|up|down|left|right|previous|next)\b/i;
 
+export interface DirectManipulationItem {
+  readonly subrule:
+    | "role-application"
+    | "draggable-without-reorder"
+    | "broken-slider"
+    | "pointer-only-resize"
+    | "pointer-capture-drag"
+    | "hover-only-reveal";
+  readonly el?: Element;
+  readonly selector: string;
+  readonly label: string;
+  readonly detail: string;
+}
+
 export interface DirectManipulationScan {
   readonly structuralFailures: string[];
   readonly hoverOnlyWarnings: string[];
+  readonly failureItems: DirectManipulationItem[];
+  readonly warningItems: DirectManipulationItem[];
 }
 
 function hasReorderButtonParity(btn: Element): boolean {
@@ -46,13 +63,34 @@ export function scanDirectManipulationAndHover(
 ): DirectManipulationScan {
   const structuralFailures: string[] = [];
   const hoverOnlyWarnings: string[] = [];
+  const failureItems: DirectManipulationItem[] = [];
+  const warningItems: DirectManipulationItem[] = [];
   const doc = stageEl.ownerDocument;
   const view = doc.defaultView;
+
+  const recordFailure = (
+    subrule: DirectManipulationItem["subrule"],
+    el: Element,
+    label: string,
+    detail: string,
+  ) => {
+    structuralFailures.push(detail);
+    failureItems.push({
+      subrule,
+      el,
+      selector: describeElement(el),
+      label,
+      detail,
+    });
+  };
 
   // 1. role="application" in document UI
   for (const appEl of stageEl.querySelectorAll("[role='application']")) {
     if (isElementVisible(appEl)) {
-      structuralFailures.push(
+      recordFailure(
+        "role-application",
+        appEl,
+        getAccessibleName(appEl) || appEl.tagName.toLowerCase(),
         "role='application' hijacks assistive-technology navigation",
       );
     }
@@ -80,8 +118,12 @@ export function scanDirectManipulationAndHover(
       ...container.querySelectorAll("button, [role='button']"),
     ].filter((b) => isElementVisible(b) && !isNativelyDisabled(b));
     if (!siblingButtons.some(hasReorderButtonParity)) {
-      structuralFailures.push(
-        `[draggable="true"] item ("${getAccessibleName(item) || tag}") lacks discrete move/reorder buttons (WCAG 2.5.7)`,
+      const label = getAccessibleName(item) || tag;
+      recordFailure(
+        "draggable-without-reorder",
+        item,
+        label,
+        `[draggable="true"] item ("${label}") lacks discrete move/reorder buttons (WCAG 2.5.7)`,
       );
     }
   }
@@ -101,8 +143,12 @@ export function scanDirectManipulationAndHover(
       rawMax === null ||
       (rawMax.trim() !== "" && Number.isFinite(Number(rawMax)));
     if (!focusable || !(hasValidValueNow && hasValidMin && hasValidMax)) {
-      structuralFailures.push(
-        `role="slider" ("${getAccessibleName(slider) || "slider"}") is ${!focusable ? "not keyboard-focusable" : "missing numeric aria-valuenow or has invalid aria-valuemin/max"}`,
+      const label = getAccessibleName(slider) || "slider";
+      recordFailure(
+        "broken-slider",
+        slider,
+        label,
+        `role="slider" ("${label}") is ${!focusable ? "not keyboard-focusable" : "missing numeric aria-valuenow or has invalid aria-valuemin/max"}`,
       );
     }
   }
@@ -171,7 +217,10 @@ export function scanDirectManipulationAndHover(
         if (hasVisibleRangeOrSliderParity(el)) {
           continue;
         }
-        structuralFailures.push(
+        recordFailure(
+          "pointer-only-resize",
+          el,
+          getAccessibleName(el) || tag,
           `Pointer-only resize handle (<${tag} style="cursor: ${style.cursor}">) without native <input type="range"> or role="slider" keyboard parity`,
         );
         continue;
@@ -195,7 +244,10 @@ export function scanDirectManipulationAndHover(
               hasReorderButtonParity(b)),
         );
         if (!hasParity) {
-          structuralFailures.push(
+          recordFailure(
+            "pointer-capture-drag",
+            el,
+            getAccessibleName(el) || tag,
             `Pointer-capture drag surface (<${tag}> with ${el.hasAttribute("data-drag-handle") ? "data-drag-handle" : "touch-action: none"}) lacks visible discrete button or slider parity (WCAG 2.5.7)`,
           );
         }
@@ -252,15 +304,23 @@ export function scanDirectManipulationAndHover(
       if (!stripped || focusBaseSet.has(stripped)) continue;
       try {
         const matches = [...stageEl.querySelectorAll(stripped)];
-        const revealsInteractive = matches.some(
+        const revealingMatches = matches.filter(
           (m) =>
             m.matches(INTERACTIVE_SELECTOR) ||
             Boolean(m.querySelector(INTERACTIVE_SELECTOR)),
         );
-        if (revealsInteractive) {
-          hoverOnlyWarnings.push(
-            `CSS rule "${hoverSel}" reveals interactive control(s) on :hover without companion :focus/:focus-within`,
-          );
+        if (revealingMatches.length > 0) {
+          const detail = `CSS rule "${hoverSel}" reveals interactive control(s) on :hover without companion :focus/:focus-within`;
+          hoverOnlyWarnings.push(detail);
+          for (const revealingMatch of revealingMatches) {
+            warningItems.push({
+              subrule: "hover-only-reveal",
+              el: revealingMatch,
+              selector: describeElement(revealingMatch),
+              label: hoverSel,
+              detail,
+            });
+          }
         }
       } catch {
         // Ignore complex pseudo selectors unsupported by querySelectorAll
@@ -270,5 +330,5 @@ export function scanDirectManipulationAndHover(
     // Ignore stylesheet inspection errors
   }
 
-  return { structuralFailures, hoverOnlyWarnings };
+  return { structuralFailures, hoverOnlyWarnings, failureItems, warningItems };
 }

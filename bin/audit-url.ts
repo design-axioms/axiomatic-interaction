@@ -8,7 +8,7 @@
  * overlay dismissal, explore-without-commit, focus return).
  *
  * Usage:
- *   node bin/audit-url.ts <url1> [url2 ...] [--root=<selector>] [--browser=chromium|firefox|webkit|all] [--probe] [--probe-clicks] [--json]
+ *   node bin/audit-url.ts <url1> [url2 ...] [--root=<selector>] [--browser=chromium|firefox|webkit|all] [--wait-until=load|domcontentloaded|networkidle|commit] [--probe] [--probe-clicks] [--json]
  */
 
 import { chromium, firefox, webkit } from "@playwright/test";
@@ -30,6 +30,24 @@ const browserFlag = args.find((a) => a.startsWith("--browser="));
 const browserArg = (
   browserFlag ? browserFlag.slice("--browser=".length) : "chromium"
 ).toLowerCase();
+
+type WaitUntilOption = "load" | "domcontentloaded" | "networkidle" | "commit";
+const waitUntilFlag = args.find((a) => a.startsWith("--wait-until="));
+const waitUntilRaw = (
+  waitUntilFlag ? waitUntilFlag.slice("--wait-until=".length) : "load"
+).toLowerCase();
+const waitUntil: WaitUntilOption =
+  waitUntilRaw === "load" ||
+  waitUntilRaw === "domcontentloaded" ||
+  waitUntilRaw === "networkidle" ||
+  waitUntilRaw === "commit"
+    ? waitUntilRaw
+    : (() => {
+        console.error(
+          `Invalid --wait-until="${waitUntilRaw}". Expected load, domcontentloaded, networkidle, or commit.`,
+        );
+        process.exit(1);
+      })();
 
 const browserChoices: readonly BrowserChoice[] =
   browserArg === "all"
@@ -85,7 +103,7 @@ for (const browserName of browserChoices) {
       });
       page.on("pageerror", (err) => pageErrors.push(String(err)));
 
-      await page.goto(url, { waitUntil: "networkidle" });
+      await page.goto(url, { waitUntil });
       const report = await audit(page, {
         root: rootSelector,
         probe: runProbes,

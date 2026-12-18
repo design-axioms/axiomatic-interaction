@@ -34,7 +34,7 @@ export interface PlaywrightPageLike {
   };
   viewportSize(): { width: number; height: number } | null;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
-  waitForTimeout(timeout: number): Promise<void>;
+  waitForTimeout?(timeout: number): Promise<void>;
 }
 
 export interface AuditOptions {
@@ -108,6 +108,11 @@ function loadAuditorIife(): string {
   );
 }
 
+/**
+ * Waits for two animation frames so style/layout changes settle without fixed
+ * sleeps, with a bounded fallback timer for headless browsers (such as WebKit
+ * under high concurrency) that can throttle `requestAnimationFrame`.
+ */
 async function waitFrames(page: PlaywrightPageLike): Promise<void> {
   await page.evaluate(
     () =>
@@ -116,16 +121,65 @@ async function waitFrames(page: PlaywrightPageLike): Promise<void> {
         const finish = () => {
           if (done) return;
           done = true;
+          clearTimeout(fallback);
           resolve();
         };
-        const timer = setTimeout(finish, 60);
+        const fallback = setTimeout(finish, 80);
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
-            clearTimeout(timer);
             finish();
           }),
         );
       }),
+  );
+}
+
+/**
+ * Waits until `window.innerWidth` reflects a viewport resize and settles across
+ * two animation frames, with a bounded fallback for rAF-throttled headless tabs.
+ */
+async function waitForViewportSettled(
+  page: PlaywrightPageLike,
+  expectedWidth: number,
+): Promise<void> {
+  await page.evaluate(
+    (targetWidth: number) =>
+      new Promise<void>((resolve) => {
+        let done = false;
+        let stableFrames = 0;
+        let lastWidth = -1;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(fallback);
+          window.removeEventListener("resize", onResize);
+          resolve();
+        };
+        const fallback = setTimeout(finish, 150);
+        const check = () => {
+          if (done) return;
+          const w = window.innerWidth;
+          if (Math.abs(w - targetWidth) <= 1 && w === lastWidth) {
+            stableFrames++;
+          } else {
+            stableFrames = 0;
+          }
+          lastWidth = w;
+          if (stableFrames >= 2) {
+            finish();
+            return;
+          }
+          requestAnimationFrame(check);
+        };
+        const onResize = () => {
+          if (!done && Math.abs(window.innerWidth - targetWidth) <= 1) {
+            requestAnimationFrame(check);
+          }
+        };
+        window.addEventListener("resize", onResize);
+        requestAnimationFrame(check);
+      }),
+    expectedWidth,
   );
 }
 
@@ -246,12 +300,10 @@ export async function audit(
     width: narrowWidth,
     height: originalViewport.height,
   });
-  await waitFrames(page);
-  await page.waitForTimeout(80);
+  await waitForViewportSettled(page, narrowWidth);
   const afterResize = await captureState();
   await page.setViewportSize(originalViewport);
-  await waitFrames(page);
-  await page.waitForTimeout(80);
+  await waitForViewportSettled(page, originalViewport.width);
 
   if (beforeResize.stops > 0 && afterResize.stops === 0) {
     observed = {
@@ -372,7 +424,6 @@ export async function audit(
           // when opening native popovers/dialogs (matching real keyboard operation).
           await page.keyboard.press("Enter");
           await waitFrames(page);
-          await page.waitForTimeout(80);
           const openedByEnter = await page.evaluate((sel: string) => {
             const win = window as unknown as {
               __axmLoadedAuditor: BrowserAuditorGlobal;
@@ -398,7 +449,6 @@ export async function audit(
               }
             });
             await waitFrames(page);
-            await page.waitForTimeout(80);
           }
         }
 
@@ -503,11 +553,53 @@ export async function audit(
               }
               return openNow.length > 0;
             };
-            const deadline = performance.now() + 180;
+            // Wait until the closing overlay leaves the open state (or any
+            // running close animation settles), bounded at 200ms so rAF-throttled
+            // headless tabs cannot deadlock and already-closed overlays return immediately.
             let targetStillOpen = isTargetOpen();
-            while (targetStillOpen && performance.now() < deadline) {
-              await new Promise<void>((resolve) => setTimeout(resolve, 20));
-              targetStillOpen = isTargetOpen();
+            if (targetStillOpen) {
+              await new Promise<void>((resolve) => {
+                let done = false;
+                const finish = () => {
+                  if (done) return;
+                  done = true;
+                  clearTimeout(deadline);
+                  observer?.disconnect();
+                  resolve();
+                };
+                const check = () => {
+                  targetStillOpen = isTargetOpen();
+                  if (!targetStillOpen) finish();
+                };
+                const observer =
+                  typeof MutationObserver === "function"
+                    ? new MutationObserver(check)
+                    : null;
+                observer?.observe(root, {
+                  subtree: true,
+                  childList: true,
+                  attributes: true,
+                  attributeFilter: ["open", "hidden", "style", "class"],
+                });
+                const deadline = setTimeout(() => {
+                  targetStillOpen = isTargetOpen();
+                  finish();
+                }, 200);
+                if (targetEl && typeof targetEl.getAnimations === "function") {
+                  const anims = targetEl.getAnimations();
+                  if (anims.length > 0) {
+                    Promise.allSettled(anims.map((a) => a.finished)).then(
+                      check,
+                    );
+                  }
+                }
+                const tick = () => {
+                  if (done) return;
+                  check();
+                  if (!done) requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+              });
             }
             const active = document.activeElement;
             const droppedToBody =
