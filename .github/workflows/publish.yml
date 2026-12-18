@@ -1,19 +1,13 @@
-# Publishes @design-axioms/interaction to npm via OIDC Trusted Publishing (no npm token secret).
-# Link this workflow (`publish.yml` on `design-axioms/axiomatic-interaction`) in npmjs.com
-# package settings under Trusted Publisher after the initial publish creates the package.
+# Publishes the release of @design-axioms/interaction planned in .release-plan.json
+# to npm via OIDC Trusted Publishing (no npm token secret).
 
 name: Publish
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths: [.release-plan.json]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "npm dist-tag"
-        default: "alpha"
-        required: true
 
 permissions:
   contents: read
@@ -37,6 +31,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Publish only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A release is published from main, and this run is on $GITHUB_REF."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -50,8 +49,8 @@ jobs:
       - run: pnpm build
       - name: Check npm version (OIDC requires >= 11.5.1)
         run: npm --version
-      - name: Publish with provenance
-        working-directory: packages/interaction
-        run: npm publish --access public --tag "${{ inputs.tag || 'alpha' }}" --provenance
+      - name: Publish the planned release
+        run: pnpm exec release-plan publish --access public --github-prerelease
         env:
+          GITHUB_AUTH: ${{ github.token }}
           NPM_CONFIG_PROVENANCE: true

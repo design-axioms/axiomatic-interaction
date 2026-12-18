@@ -1,0 +1,113 @@
+# Opens or updates the release pull request for @design-axioms/interaction.
+# Nothing here publishes. Merging the pull request does, through publish.yml.
+
+name: Plan Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Publish]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: plan-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - id: plan
+        env:
+          GITHUB_AUTH: ${{ github.token }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync, spawnSync } from "node:child_process";
+          import fs from "node:fs";
+
+          const pkg = JSON.parse(fs.readFileSync("packages/interaction/package.json", "utf8"));
+          const expectedTag = `v${pkg.version}`;
+          const lastTag = execFileSync("git", ["describe", "--abbrev=0", "--tags", "--first-parent"], {
+            encoding: "utf8",
+          }).trim();
+
+          if (lastTag !== expectedTag) {
+            console.log(`Waiting for ${expectedTag} tag (last tag is ${lastTag}); skipping plan.`);
+            process.exit(0);
+          }
+
+          const res = spawnSync("pnpm", ["exec", "release-plan", "prepare"], {
+            encoding: "utf8",
+          });
+          process.stdout.write(res.stdout ?? "");
+          process.stderr.write(res.stderr ?? "");
+          if (res.status !== 0) {
+            process.exit(res.status ?? 1);
+          }
+
+          const plan = JSON.parse(fs.readFileSync(".release-plan.json", "utf8"));
+          const entry = plan.solution?.["@design-axioms/interaction"];
+          if (!entry?.newVersion) {
+            console.log("No releasable changes since " + lastTag);
+            process.exit(0);
+          }
+
+          const out = process.env.GITHUB_OUTPUT;
+          if (out) {
+            const body = [
+              `Merging this pull request releases \`@design-axioms/interaction\` ${entry.newVersion} under the npm dist-tag \`alpha\`.`,
+              "",
+              "The Publish workflow will run CI on the merged commit and publish via npm OIDC Trusted Publishing.",
+              "",
+              "---",
+              "",
+              plan.description.trim(),
+            ].join("\n");
+            fs.appendFileSync(out, `version=${entry.newVersion}\n`);
+            fs.appendFileSync(out, `body<<__RELEASE_PLAN_BODY__\n${body}\n__RELEASE_PLAN_BODY__\n`);
+          }
+          EOF
+      - id: pull-request
+        if: steps.plan.outputs.version != ''
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: release-preview
+          base: main
+          add-paths: |
+            .release-plan.json
+            CHANGELOG.md
+            packages/interaction/package.json
+          commit-message: Prepare Release v${{ steps.plan.outputs.version }} using release-plan
+          title: Prepare Release v${{ steps.plan.outputs.version }}
+          body: ${{ steps.plan.outputs.body }}
+          labels: internal
+          sign-commits: true
+      - name: Run CI on the release branch
+        if: >-
+          steps.pull-request.outputs.pull-request-operation == 'created' ||
+          steps.pull-request.outputs.pull-request-operation == 'updated'
+        run: gh workflow run ci.yml --ref release-preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
