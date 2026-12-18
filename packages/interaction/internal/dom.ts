@@ -216,16 +216,28 @@ export function isElementVisible(
   return rect.width > 0 && rect.height > 0;
 }
 
-/** Builds a concise, human-readable CSS selector for an element. */
+function escapeSelectorIdent(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+}
+
+function escapeSelectorAttrValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/** Builds a concise, valid CSS selector for an element. */
 export function describeElement(el: Element): string {
   const tag = el.tagName.toLowerCase();
-  if (el.id) return `${tag}#${el.id}`;
+  if (el.id) return `${tag}#${escapeSelectorIdent(el.id)}`;
   const classes = Array.from(el.classList)
     .filter((c) => !c.startsWith("s-") && !c.startsWith("svelte-"))
-    .slice(0, 2);
+    .slice(0, 2)
+    .map(escapeSelectorIdent);
   const axm = el.getAttribute("data-axm");
   const base = classes.length > 0 ? `${tag}.${classes.join(".")}` : tag;
-  return axm ? `${base}[data-axm="${axm}"]` : base;
+  return axm ? `${base}[data-axm="${escapeSelectorAttrValue(axm)}"]` : base;
 }
 
 /** Attaches a non-enumerable `el` reference so JSON serialization and deep equality stay clean. */

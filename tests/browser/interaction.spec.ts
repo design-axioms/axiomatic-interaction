@@ -1088,4 +1088,52 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       dragElMatches: true,
     });
   });
+
+  test("describeElement escapes special ID/class tokens and hover-only reveal emits a finding for every offending element", async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            .row-actions { display: none; }
+            .row:hover .row-actions { display: block; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <div id=":r0:" onclick="void 0" style="width:44px;height:44px">React ID</div>
+            <div class="row">
+              <div id="row-1" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 1</button></div>
+            </div>
+            <div class="row">
+              <div id="row-2" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 2</button></div>
+            </div>
+          </main>
+        </body>
+      </html>
+    `);
+
+    const report = await audit(page);
+    const reactFinding = report.findings.find(
+      (f) => f.rule === "semantic-controls-and-toggles",
+    );
+    expect(reactFinding?.selector).toBe("div#\\:r0\\:");
+    expect(
+      await page.evaluate(
+        (sel) => document.querySelector(sel)?.id ?? null,
+        reactFinding!.selector,
+      ),
+    ).toBe(":r0:");
+
+    const hoverFindings = report.findings.filter(
+      (f) =>
+        f.rule === "pointer-drag-parity" && f.subrule === "hover-only-reveal",
+    );
+    expect(hoverFindings.map((f) => f.selector)).toEqual([
+      "div#row-1",
+      "div#row-2",
+    ]);
+  });
 });

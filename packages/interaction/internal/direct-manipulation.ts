@@ -304,21 +304,23 @@ export function scanDirectManipulationAndHover(
       if (!stripped || focusBaseSet.has(stripped)) continue;
       try {
         const matches = [...stageEl.querySelectorAll(stripped)];
-        const revealingMatch = matches.find(
+        const revealingMatches = matches.filter(
           (m) =>
             m.matches(INTERACTIVE_SELECTOR) ||
             Boolean(m.querySelector(INTERACTIVE_SELECTOR)),
         );
-        if (revealingMatch) {
+        if (revealingMatches.length > 0) {
           const detail = `CSS rule "${hoverSel}" reveals interactive control(s) on :hover without companion :focus/:focus-within`;
           hoverOnlyWarnings.push(detail);
-          warningItems.push({
-            subrule: "hover-only-reveal",
-            el: revealingMatch,
-            selector: describeElement(revealingMatch),
-            label: hoverSel,
-            detail,
-          });
+          for (const revealingMatch of revealingMatches) {
+            warningItems.push({
+              subrule: "hover-only-reveal",
+              el: revealingMatch,
+              selector: describeElement(revealingMatch),
+              label: hoverSel,
+              detail,
+            });
+          }
         }
       } catch {
         // Ignore complex pseudo selectors unsupported by querySelectorAll
