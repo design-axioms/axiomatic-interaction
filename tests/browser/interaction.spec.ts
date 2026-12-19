@@ -1136,4 +1136,90 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       "div#row-2",
     ]);
   });
+
+  test("exempts 24px full-width stacked rows on fine pointer while enforcing 44px on coarse pointer", async ({
+    browser,
+    page,
+  }) => {
+    const denseMarkup = (expandOnCoarse: boolean) => `
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            .tree { display: flex; flex-direction: column; width: 220px; gap: 0; }
+            .row { display: block; width: 220px; height: 24px; min-height: 24px; padding: 0 8px; border: 0; text-align: left; }
+            .icon { margin-top: 24px; width: 24px; height: 24px; padding: 0; border: 0; }
+            ${expandOnCoarse ? "@media (pointer: coarse) { .row { height: 44px; min-height: 44px; } }" : ""}
+          </style>
+        </head>
+        <body>
+          <nav class="tree" aria-label="Services">
+            <button type="button" class="row">api-gateway</button>
+            <button type="button" class="row">worker-queue</button>
+            <button type="button" class="row">postgres</button>
+          </nav>
+        </body>
+      </html>
+    `;
+
+    // 1. Fine-pointer desktop: 24px full-width rows produce zero failures and zero coarseWarnings.
+    await page.setContent(denseMarkup(false));
+    const fineReport = await audit(page);
+    expect(fineReport.hardFailures).toEqual([]);
+    expect(fineReport.coarseWarnings).toEqual([]);
+
+    // Square 24x24 icon button still produces a compact-comfort small-target warning on fine pointer.
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <body>
+          <button type="button" style="width:24px;height:24px;padding:0;border:0;">+</button>
+        </body>
+      </html>
+    `);
+    const iconReport = await audit(page);
+    expect(iconReport.hardFailures).toEqual([]);
+    expect(
+      iconReport.coarseWarnings.some((w) => w.type === "small-target"),
+    ).toBe(true);
+
+    // 2. Coarse-pointer touch: unexpanded 24px rows warn, while @media (pointer: coarse) 44px rows pass.
+    const coarseContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    try {
+      const coarsePage = await coarseContext.newPage();
+      await coarsePage.setContent(denseMarkup(false));
+      const coarseMatches = await coarsePage.evaluate(
+        () => window.matchMedia("(pointer: coarse)").matches,
+      );
+      if (!coarseMatches) {
+        // Engines that do not flip (pointer: coarse) on hasTouch alone: stub matchMedia to verify the coarse branch directly.
+        await coarsePage.evaluate(() => {
+          const orig = window.matchMedia.bind(window);
+          window.matchMedia = ((q: string) =>
+            q.includes("pointer: coarse")
+              ? ({ matches: true, media: q } as MediaQueryList)
+              : orig(q)) as typeof window.matchMedia;
+        });
+      }
+      const unexpanded = await audit(coarsePage);
+      expect(
+        unexpanded.coarseWarnings.some((w) => w.type === "crowded-pair"),
+      ).toBe(true);
+      expect(
+        unexpanded.coarseWarnings.some((w) => w.type === "small-target"),
+      ).toBe(true);
+
+      if (coarseMatches) {
+        await coarsePage.setContent(denseMarkup(true));
+        const expanded = await audit(coarsePage);
+        expect(expanded.hardFailures).toEqual([]);
+        expect(expanded.coarseWarnings).toEqual([]);
+      }
+    } finally {
+      await coarseContext.close();
+    }
+  });
 });
