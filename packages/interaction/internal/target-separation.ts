@@ -3,8 +3,10 @@
  * - `hardFailures` (`normative-spec`): overlapping sibling interactive rects
  *   (>1.5px on both axes, clipped against non-shared overflow/scroll ancestors)
  *   or WCAG 2.5.8 (<24px without 24px circle clearance).
- * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis)
- *   and crowded pairs (center distance <56px and edge gap <12px).
+ * - `coarseWarnings` (`model-advisory`): compact targets (<28px on either axis;
+ *   wide >=44x24px rows are exempt on fine-pointer viewports) and crowded pairs
+ *   (center distance <56px and edge gap <12px; stacked full-width rows exempt
+ *   at >=24px height on fine pointer and >=44px height on coarse pointer).
  */
 
 import {
@@ -98,6 +100,12 @@ export function computeTargetSeparation(
   stageEl: Element,
   surface: AuditSurface = recoverAuditSurface(stageEl),
 ): TargetSeparationResult {
+  const view = stageEl.ownerDocument?.defaultView;
+  const isCoarsePointer =
+    typeof view?.matchMedia === "function"
+      ? view.matchMedia("(pointer: coarse)").matches
+      : false;
+  const fullRowMinHeight = isCoarsePointer ? 44 : 24;
   const focusable = surface.stops.filter(
     (s) => !s.nonSemantic && !s.nativelyDisabled,
   );
@@ -152,9 +160,12 @@ export function computeTargetSeparation(
       }
     }
 
+    const isCompactFineRow =
+      !isCoarsePointer && a.rect.width >= 44 && a.rect.height >= 24;
     if (
       aHas24SpacingException &&
       !aProse &&
+      !isCompactFineRow &&
       (a.rect.height < 28 || a.rect.width < 28)
     ) {
       coarseWarnings.push({
@@ -217,15 +228,15 @@ export function computeTargetSeparation(
         Math.max(aRect.top - bRect.bottom, bRect.top - aRect.bottom),
       );
       const edgeGap = Math.hypot(horizGap, vertGap);
-      // Two adjacent, non-overlapping, vertically stacked single-action rows whose
-      // actual clickable targets each span >= 44x44 CSS px meet both WCAG 2.5.8
-      // and 2.5.5 at 0px gap (e.g., divided list rows / menu items).
+      // Two adjacent, non-overlapping, vertically stacked single-action rows
+      // meet WCAG 2.5.8 at 0px gap: >= 24px tall on fine-pointer desktop chrome
+      // (e.g., dense trees/sidebars) and >= 44px tall on coarse-pointer touch.
       const isFullRowPair =
         horizGap === 0 &&
         aRect.width >= 44 &&
-        aRect.height >= 44 &&
+        aRect.height >= fullRowMinHeight &&
         bRect.width >= 44 &&
-        bRect.height >= 44 &&
+        bRect.height >= fullRowMinHeight &&
         Math.abs(aRect.left - bRect.left) <= 2 &&
         Math.abs(aRect.right - bRect.right) <= 2;
       if (
