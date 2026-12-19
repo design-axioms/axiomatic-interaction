@@ -1,0 +1,22 @@
+{
+  "solution": {
+    "@design-axioms/interaction": {
+      "impact": "minor",
+      "oldVersion": "0.1.0-alpha.5",
+      "newVersion": "0.1.0-alpha.6",
+      "tagName": "alpha",
+      "constraints": [
+        {
+          "impact": "minor",
+          "reason": "Appears in changelog section :rocket: Enhancement"
+        },
+        {
+          "impact": "patch",
+          "reason": "Appears in changelog section :house: Internal"
+        }
+      ],
+      "pkgJSONPath": "./packages/interaction/package.json"
+    }
+  },
+  "description": "## Release (2026-12-19)\n\n* @design-axioms/interaction 0.1.0-alpha.6 (minor)\n\n#### :rocket: Enhancement\n* `@design-axioms/interaction`\n  * [#15](https://github.com/design-axioms/axiomatic-interaction/pull/15) feat(interaction): make dense full-width row threshold pointer-regime-aware ([@wycats](https://github.com/wycats))\n\n#### :house: Internal\n* `@design-axioms/interaction`\n  * [#13](https://github.com/design-axioms/axiomatic-interaction/pull/13) Adopt release-plan for @design-axioms/interaction releases ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
+}
