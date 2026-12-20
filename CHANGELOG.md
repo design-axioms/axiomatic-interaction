@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-20)
+
+* @design-axioms/interaction 0.1.0-alpha.7 (patch)
+
+#### :bug: Bug Fix
+* `@design-axioms/interaction`
+  * [#16](https://github.com/design-axioms/axiomatic-interaction/pull/16) Extend WCAG 2.5.8 inline exception to inline code tokens ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-19)
 
 * @design-axioms/interaction 0.1.0-alpha.6 (minor)
