@@ -89,11 +89,16 @@ function isInlineTextConstrainedTarget(el: HTMLElement): boolean {
     for (const node of codeHost.querySelectorAll(
       'a[href], button, [role="button"], [role="link"], [tabindex]',
     )) {
-      // Avoid double-counting nested interactive elements inside `codeHost`.
+      // Avoid double-counting nested interactive elements inside `codeHost`,
+      // without letting an ancestor like `<pre tabindex="0">` outside
+      // `codeHost` suppress counting interactive tokens inside `<code>`.
+      const nestedAncestor = node.parentElement?.closest(
+        'a[href], button, [role="button"], [role="link"], [tabindex]',
+      );
       if (
-        node.parentElement?.closest(
-          'a[href], button, [role="button"], [role="link"], [tabindex]',
-        )
+        nestedAncestor &&
+        nestedAncestor !== codeHost &&
+        codeHost.contains(nestedAncestor)
       ) {
         continue;
       }
