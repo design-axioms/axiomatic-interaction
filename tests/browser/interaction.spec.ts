@@ -1222,4 +1222,50 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       await coarseContext.close();
     }
   });
+
+  test("WCAG 2.5.8 Inline Exception covers inline code tokens inside <pre>/<code> without exempting toolbar buttons", async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            pre { font: 13px/1.35 ui-monospace, monospace; margin: 16px; }
+            .inspectable { cursor: help; }
+            .tiny-btn { display: inline-flex; align-items: center; height: 18px; padding: 0 4px; font-size: 11px; }
+          </style>
+        </head>
+        <body>
+          <pre><code>export interface <span class="inspectable" tabindex="0" role="button">Message</span> {
+  readonly <span class="inspectable" tabindex="0" role="button">text</span>: string;
+  readonly <span class="inspectable" tabindex="0" role="button">author</span>: <span class="inspectable" tabindex="0" role="button">Author</span>;
+}</code></pre>
+        </body>
+      </html>
+    `);
+    const codeReport = await audit(page);
+    expect(codeReport.hardFailures).toEqual([]);
+    expect(codeReport.coarseWarnings).toEqual([]);
+
+    // Non-inline buttons placed inside a <pre> must still fail WCAG 2.5.8 when undersized and adjacent.
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            pre { font: 13px/1.35 ui-monospace, monospace; margin: 16px; }
+            .tiny-btn { display: inline-flex; align-items: center; height: 18px; width: 18px; padding: 0; border: 0; }
+          </style>
+        </head>
+        <body>
+          <pre><code>const x = 1; <button class="tiny-btn" type="button">A</button><button class="tiny-btn" type="button">B</button></code></pre>
+        </body>
+      </html>
+    `);
+    const buttonReport = await audit(page);
+    expect(buttonReport.hardFailures.some((f) => f.type === "wcag-258")).toBe(
+      true,
+    );
+  });
 });

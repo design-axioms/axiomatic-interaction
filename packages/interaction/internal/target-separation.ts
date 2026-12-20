@@ -63,18 +63,53 @@ export function wcag258CircleCollides(
 }
 
 /**
- * WCAG 2.5.8 Inline Exception: ONLY exempt inline `<a>` links constrained by
- * the line-height of surrounding non-link prose text (paragraphs, blockquotes,
- * figcaptions, definition descriptions). Do NOT exempt navigation links inside
- * `<li>` or data-table action links inside `<td>`/`<th>`.
+ * WCAG 2.5.8 Inline Exception: exempt inline targets (`display: inline`) whose
+ * size is constrained by the line-height of surrounding non-target text:
+ *   1. Inline `<a>` links inside prose (`p, blockquote, figcaption, dd`) with
+ *      surrounding non-link text.
+ *   2. Inline interactive tokens (e.g. `<a>` or `<span role="button">` type
+ *      inspectors) inside `<code>` / `<pre>` blocks with surrounding non-target
+ *      code text.
+ *
+ * Do NOT exempt navigation links inside `<li>`, data-table action links inside
+ * `<td>`/`<th>`, or non-inline (`inline-block` / `inline-flex`) buttons.
  */
-function isProseInlineAnchor(el: HTMLElement): boolean {
-  if (el.tagName.toLowerCase() !== "a") return false;
+function isInlineTextConstrainedTarget(el: HTMLElement): boolean {
+  const tag = el.tagName.toLowerCase();
   const view = el.ownerDocument.defaultView;
   if (view) {
     const display = view.getComputedStyle(el).display;
     if (display !== "inline") return false;
   }
+
+  const codeHost = el.closest("pre, code");
+  if (codeHost) {
+    const hostText = (codeHost.textContent ?? "").replace(/\s+/g, " ").trim();
+    let interactiveLen = 0;
+    for (const node of codeHost.querySelectorAll(
+      'a[href], button, [role="button"], [role="link"], [tabindex]',
+    )) {
+      // Avoid double-counting nested interactive elements inside `codeHost`,
+      // without letting an ancestor like `<pre tabindex="0">` outside
+      // `codeHost` suppress counting interactive tokens inside `<code>`.
+      const nestedAncestor = node.parentElement?.closest(
+        'a[href], button, [role="button"], [role="link"], [tabindex]',
+      );
+      if (
+        nestedAncestor &&
+        nestedAncestor !== codeHost &&
+        codeHost.contains(nestedAncestor)
+      ) {
+        continue;
+      }
+      interactiveLen += (node.textContent ?? "")
+        .replace(/\s+/g, " ")
+        .trim().length;
+    }
+    if (hostText.length - interactiveLen >= 6) return true;
+  }
+
+  if (tag !== "a") return false;
   const proseHost = el.closest("p, blockquote, figcaption, dd");
   if (!proseHost) return false;
   const hostText = (proseHost.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -117,7 +152,7 @@ export function computeTargetSeparation(
     const a = focusable[i];
     const aClippers = clipChains[i];
     if (!a || !aClippers) continue;
-    const aProse = isProseInlineAnchor(a.el);
+    const aProse = isInlineTextConstrainedTarget(a.el);
     const aSmall24 = !aProse && (a.rect.width < 24 || a.rect.height < 24);
     let aHas24SpacingException = !aSmall24;
 
@@ -137,7 +172,7 @@ export function computeTargetSeparation(
           ? b.rect
           : clipRectByExclusiveAncestors(b.rect, bClippers, aClippers);
         if (!aEffective || !bEffective) continue;
-        const bProse = isProseInlineAnchor(b.el);
+        const bProse = isInlineTextConstrainedTarget(b.el);
         const bUndersized =
           !bProse && (b.rect.width < 24 || b.rect.height < 24);
         if (wcag258CircleCollides(aEffective, bEffective, bUndersized)) {
@@ -241,7 +276,7 @@ export function computeTargetSeparation(
         Math.abs(aRect.right - bRect.right) <= 2;
       if (
         !aProse &&
-        !isProseInlineAnchor(b.el) &&
+        !isInlineTextConstrainedTarget(b.el) &&
         !isFullRowPair &&
         dist < 56 &&
         edgeGap < 12
