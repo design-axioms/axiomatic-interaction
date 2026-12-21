@@ -1,18 +1,18 @@
 {
   "solution": {
     "@design-axioms/interaction": {
-      "impact": "patch",
-      "oldVersion": "0.1.0-alpha.6",
-      "newVersion": "0.1.0-alpha.7",
+      "impact": "minor",
+      "oldVersion": "0.1.0-alpha.7",
+      "newVersion": "0.1.0-alpha.8",
       "tagName": "alpha",
       "constraints": [
         {
-          "impact": "patch",
-          "reason": "Appears in changelog section :bug: Bug Fix"
+          "impact": "minor",
+          "reason": "Appears in changelog section :rocket: Enhancement"
         }
       ],
       "pkgJSONPath": "./packages/interaction/package.json"
     }
   },
-  "description": "## Release (2026-12-20)\n\n* @design-axioms/interaction 0.1.0-alpha.7 (patch)\n\n#### :bug: Bug Fix\n* `@design-axioms/interaction`\n  * [#16](https://github.com/design-axioms/axiomatic-interaction/pull/16) Extend WCAG 2.5.8 inline exception to inline code tokens ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
+  "description": "## Release (2026-12-21)\n\n* @design-axioms/interaction 0.1.0-alpha.8 (minor)\n\n#### :rocket: Enhancement\n* `@design-axioms/interaction`\n  * [#18](https://github.com/design-axioms/axiomatic-interaction/pull/18) Audit keyboard reachability of overflowing scroll regions ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
 }

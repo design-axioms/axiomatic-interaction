@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-21)
+
+* @design-axioms/interaction 0.1.0-alpha.8 (minor)
+
+#### :rocket: Enhancement
+* `@design-axioms/interaction`
+  * [#18](https://github.com/design-axioms/axiomatic-interaction/pull/18) Audit keyboard reachability of overflowing scroll regions ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-20)
 
 * @design-axioms/interaction 0.1.0-alpha.7 (patch)
