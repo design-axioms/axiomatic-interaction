@@ -237,8 +237,30 @@ async function probeScrollRegions(
       .map((el) => ({ el, left: el.scrollLeft, top: el.scrollTop }));
     const viewport = { left: window.scrollX, top: window.scrollY };
 
+    const activePosition = () => {
+      const el = active();
+      return el && el !== document.body ? positions.get(el) : undefined;
+    };
+    let sawBodyExit = false;
+    // Keep the event until dispatch finishes: a trap can cancel Tab and move
+    // focus backward even after our capture listener has run.
+    let step:
+      | { event: KeyboardEvent; startPos: number | undefined; landings: number }
+      | undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.isTrusted || event.key !== "Tab" || !document.hasFocus())
+        return;
+      step = { event, startPos: activePosition(), landings: 0 };
+    };
+    const onFocus = () => {
+      if (step) step.landings++;
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focus", onFocus, true);
+
     win.__axmScrollProbe = {
       start(index) {
+        sawBodyExit = false;
         const target = scrollRegions[index]!.el;
         const position = positions.get(target);
         if (!target.isConnected || position === undefined) return false;
@@ -255,15 +277,41 @@ async function probeScrollRegions(
         return true;
       },
       read(index) {
+        const tab = step;
+        step = undefined;
+        // WebKit drops document focus even when body was already active.
+        // Re-enter the page for subsequent probes and focus restoration.
+        const exited = tab && !document.hasFocus();
+        if (exited) window.focus();
+
         const target = scrollRegions[index]!.el;
         if (!target.isConnected) return null;
         if (target.matches(":focus")) return "reached";
-        const focused = active();
-        if (focused && (positions.get(focused) ?? -1) > positions.get(target)!)
+        const position = activePosition();
+        if (position !== undefined && position > positions.get(target)!)
+          return "skipped";
+        if (!tab || tab.event.defaultPrevented) return null;
+        if (exited) {
+          // Chromium can retain a blurred control's navigation position even
+          // after selection.collapse(). Retry from the top on a body exit.
+          if (tab.startPos !== undefined || sawBodyExit) return "skipped";
+          sawBodyExit = true;
+          return null;
+        }
+
+        // A direct wrap has one focus landing, unlike a stall or a redirect.
+        if (
+          tab.landings === 1 &&
+          position !== undefined &&
+          tab.startPos !== undefined &&
+          position <= tab.startPos
+        )
           return "skipped";
         return null;
       },
       restore() {
+        window.removeEventListener("keydown", onKeyDown, true);
+        document.removeEventListener("focus", onFocus, true);
         if (resetSelection) {
           selection?.removeAllRanges();
           if (range) selection?.addRange(range);

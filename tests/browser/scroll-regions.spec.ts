@@ -183,6 +183,29 @@ test("plain Tab upgrades only a confirmed skip and restores focus and scroll wit
   });
 });
 
+for (const [name, before] of [
+  ["trailing", '<button id="before">Before</button>'],
+  ["lone", ""],
+] as const) {
+  test(`Tab can confirm a skipped ${name} bare scroller at document end`, async ({
+    page,
+    browserName,
+  }) => {
+    await page.setContent(
+      `${styles}${before}<div class="port" id="bare">${wide}</div>`,
+    );
+    if (before) await page.focus("#before");
+    const report = await audit(page, { probe: true });
+    const skipped = browserName === "webkit";
+    expect(report.probes?.observed.scrollRegions).toMatchObject([
+      { selector: "div#bare", outcome: skipped ? "skipped" : "reached" },
+    ]);
+    expect(status(report)).toBe(skipped ? "fail" : "warn");
+    expect(await page.evaluate(() => document.hasFocus())).toBe(true);
+    if (before) await expect(page.locator("#before")).toBeFocused();
+  });
+}
+
 test("a broken explicit bridge fails even for identical selectors, starting at document top", async ({
   page,
 }) => {
@@ -245,6 +268,52 @@ test("positive tabindex outside the audit root leaves explicit stops unverified"
     { outcome: "positive-tabindex" },
   ]);
 });
+
+test("canceling Tab on the body does not confirm a skipped lone scroller", async ({
+  page,
+}) => {
+  await page.setContent(`${styles}<div class="port">${wide}</div>`);
+  await page.evaluate(() => {
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") e.preventDefault();
+    });
+  });
+  const report = await audit(page, { probe: true });
+  expect(status(report)).toBe("warn");
+  expect(report.probes?.observed.scrollRegions).toMatchObject([
+    { outcome: "inconclusive" },
+  ]);
+});
+
+for (const trap of ["keydown", "focus"]) {
+  test(`a ${trap} cycle between earlier controls is not a document wrap`, async ({
+    page,
+  }) => {
+    await page.setContent(`${styles}<input id="first"><input id="before">
+      <input aria-hidden="true" id="redirect"><div class="port" tabindex="0">${wide}</div>`);
+    await page.evaluate((trap) => {
+      const restart = () =>
+        document.querySelector<HTMLInputElement>("#first")!.focus();
+      if (trap === "focus") {
+        document.querySelector("#redirect")!.addEventListener("focus", restart);
+      } else {
+        document
+          .querySelector<HTMLInputElement>("#before")!
+          .addEventListener("keydown", (e) => {
+            if (e.key === "Tab") {
+              e.preventDefault();
+              restart();
+            }
+          });
+      }
+    }, trap);
+    const report = await audit(page, { probe: true });
+    expect(status(report)).toBe("warn");
+    expect(report.probes?.observed.scrollRegions).toMatchObject([
+      { outcome: "inconclusive" },
+    ]);
+  });
+}
 
 test("a trapped Tab walk is bounded and inconclusive, never a confirmed skip", async ({
   page,
