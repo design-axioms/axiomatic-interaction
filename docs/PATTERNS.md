@@ -26,7 +26,7 @@ Default options:
 
 - `root: "body"` — audits landmarks, headers, nav, main, and footer together (override with e.g. `{ root: "main" }` when auditing an isolated specimen).
 - `probe: false` — strictly read-only Layer 1a check; behavioral rules (`native-close-request`, `explore-without-commit`, `state-survives-resize`, `focus-survives-close`) explicitly report `"not-probed"` instead of assuming `pass`.
-- `probe: true` — runs real viewport resize, overlay open → Tab explore → Escape close → focus-return probes.
+- `probe: true` — runs real viewport resize, overlay open → Tab explore → Escape close → focus-return, and overflowing scroll-region plain-`Tab` reachability probes.
 - `probeClicks: true` — also clicks safe non-form buttons (restoring binary toggle state) to flag label-swapping buttons missing `aria-pressed`.
 
 ---
@@ -370,3 +370,65 @@ section[id][tabindex="-1"]:focus-visible {
   outline-offset: 4px;
 }
 ```
+
+---
+
+## 9. Overflowing Scroll Regions
+
+Firefox and Chromium (`KeyboardFocusableScrollers`, Chrome 130+) automatically make overflowing scroll containers keyboard focusable when they contain no sequentially focusable descendant. WebKit does not yet ship keyboard-focusable scrollers ([WebKit Bug #190870](https://bugs.webkit.org/show_bug.cgi?id=190870), [#277290](https://bugs.webkit.org/show_bug.cgi?id=277290)), leaving clipped prose tables, code blocks, and overflowing shelves unreachable by keyboard in Safari (WCAG 2.1.1).
+
+`@design-axioms/interaction` stays a zero-runtime dev-time auditor; the bounded **Baseline-holdout bridge** lives in `@design-axioms/layout` (`<axiomatic-scroll>`, `Shelf`, and `registerScrollable(el)`).
+
+### Why static `tabindex="0"` is an anti-pattern
+
+Putting static `tabindex="0"` on every `<pre>` or table wrapper makes **non-overflowing** containers into dead Tab stops on wide viewports (which `semantic-controls-and-toggles` flags as a hard failure when a non-interactive container does not actually scroll). The stop must exist **only while the container genuinely overflows** (`scrollWidth - clientWidth > 2` or `scrollHeight - clientHeight > 2` on an `auto`/`scroll` axis) and has no sequentially focusable descendant.
+
+### Declarative scrollport (`<axiomatic-scroll>`)
+
+Wrap prose tables or standalone overflowing regions in `<axiomatic-scroll>` with the zero-specificity `@design-axioms/layout/scroll.css` stylesheet so scrolling works before JavaScript upgrades:
+
+```html
+<axiomatic-scroll class="prose-table-wrap">
+  <table>
+    <!-- wide tabular content -->
+  </table>
+</axiomatic-scroll>
+```
+
+```ts
+import { defineAxiomaticScroll } from "@design-axioms/layout/scroll";
+defineAxiomaticScroll();
+```
+
+### Existing scroll element (`registerScrollable(el)`)
+
+When styling or DOM structure requires keeping an existing scrolling element (such as `<pre>` inside a code block frame), register the element that **actually scrolls** rather than an outer `overflow: hidden` wrapper:
+
+```ts
+import { registerScrollable } from "@design-axioms/layout/scroll";
+
+const cleanups = Array.from(
+  document.querySelectorAll<HTMLElement>(".code-block pre"),
+  (pre) => registerScrollable(pre),
+);
+```
+
+```css
+/* Inside an overflow: hidden card frame, inset the focus ring so it is never clipped. */
+.code-block pre:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .code-block pre:focus-visible {
+    outline-color: Highlight;
+  }
+}
+```
+
+### Focus lease, opt-out, and sunset
+
+- **Focus lease on overflow shrinkage:** If the user is currently focused on a bridged scrollport and a resize removes its overflow, the bridge demotes `tabindex="0"` to a temporary `tabindex="-1"` until `blur` instead of stripping `tabindex` outright and dropping focus to `document.body`.
+- **Explicit opt-out:** Author `tabindex="-1"` on a scroll container when an application intentionally manages scrolling programmatically or via an explicit companion control; the bridge leaves authored `tabindex` untouched, and `scrollable-region-focusable` treats authored `tabindex="-1"` as an advisory `warn` rather than a `fail`.
+- **Sunset trigger:** The bridge is a temporary Baseline-holdout accommodation. Once WebKit ships keyboard-focusable scrollers in a Baseline-supported release (closing WebKit `#190870` / `#277290`), the runtime toggles become a no-op and `<axiomatic-scroll>` reduces to plain CSS `overflow`.

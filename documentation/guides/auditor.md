@@ -1,4 +1,4 @@
-# Playwright Auditor & 10 Rules
+# Playwright Auditor & 11 Rules
 
 `@design-axioms/interaction` pairs copyable web-native patterns with a non-invasive auditor that runs both inside Playwright CI tests (`audit(page, opts)`) and from the command line (`bin/audit-url.ts`).
 
@@ -58,11 +58,11 @@ Supported flags:
 | :--- | :--- | :--- |
 | `--browser=chromium\|firefox\|webkit\|all` | `chromium` | Browser engine(s) to launch via Playwright. |
 | `--root=<selector>` | `body` | Root element selector passed to `audit(page, { root })`. |
-| `--probe` | off | Run Layer 1b behavioral probes (resize survival, overlay dismissal, explore-without-commit, focus return). |
+| `--probe` | off | Run Layer 1b behavioral probes (resize survival, overlay dismissal, explore-without-commit, focus return, scrollable-region keyboard reachability). |
 | `--probe-clicks` | off | Implies `--probe` and clicks safe non-form buttons to warn on label-swapping toggles without `aria-pressed`. |
 | `--json` | off | Emit pure JSON array of per-browser `AuditReport` objects (plus `consoleErrors` and `pageErrors`). |
 
-## Complete 10-Rule Semantic Reference
+## Complete 11-Rule Semantic Reference
 
 Every rule exported in [`AUDIT_RULES`](../../packages/interaction/auditor.ts) reports an explicit `id`, `category`, `scope`, `status` (`"pass" | "warn" | "fail" | "not-probed"`), and human-readable `detail`.
 
@@ -86,6 +86,7 @@ Every rule exported in [`AUDIT_RULES`](../../packages/interaction/auditor.ts) re
 | `pointer-drag-parity` | Pointer, drag, and hover parity (static) | `normative-spec` | `static` | Fails `role="application"` traps, `[draggable="true"]` lists without discrete move/reorder buttons, broken `role="slider"` controls, and pointer-only resize/drag handles (`cursor: ew-resize` on a handle/container lacking `<input type="range">` / `role="slider"` / focusable splitter parity, or `touch-action: none` without button/slider parity); warns on `:hover`-only CSS rules revealing interactive controls without companion `:focus`/`:focus-within`. |
 | `hash-target-visible` | Hash destination reachability and visible arrival | `normative-spec` | `static` | Local `#hash` links point to valid, existing, focusable destinations (`tabindex="-1"` or native focusable) that declare visible arrival styling (`:target`, `:target:focus`, `:focus`, or `:focus-visible`), plus advisory checks for `:focus-visible`-only mouse gaps and `scroll-margin-block-start` under fixed/sticky headers (WCAG 2.4.11). |
 | `target-size-minimum` | Non-overlapping targets and WCAG 2.5.8 spacing | `normative-spec` | `static` | Hard-fails overlapping interactive border boxes (including inset buttons inside padding) and WCAG 2.5.8 `< 24px` target spacing circle collisions; emits `model-advisory` coarse-pointer warnings for tight targets (`< 36px` / crowded pairs). |
+| `scrollable-region-focusable` | Scrollable regions are keyboard reachable | `normative-spec` | `static` | Detects visible overflowing scroll containers (`scrollWidth - clientWidth > 2` or `scrollHeight - clientHeight > 2` on an `auto`/`scroll` axis) with no sequentially focusable descendant. Emits a static `warn` for bare scrollers (WebKit bug `#190870` holdout) and authored `tabindex="-1"` opt-outs (exempting an actively focused temporary `-1` lease); under Layer 1b `{ probe: true }`, upgrades any scroller skipped by plain `Tab` to `fail` (WCAG 2.1.1) without downgrading static warnings in engines that already focus bare scrollers. |
 | `read-only-audit` | Audit leaves inspected DOM untouched | `axiomatic-policy` | `static` | Confirms via `MutationObserver.takeRecords()` that inspecting the root element mutated zero attributes, nodes, or text. |
 
 See the [Interactive Patterns Cookbook](patterns.md) for copyable HTML/CSS/JS recipes that satisfy every rule without a client runtime shim, and the [Verification Ledger](verification.md) for automated Layer 2 CI and physical-device coverage.

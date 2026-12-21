@@ -28,7 +28,7 @@ test("page satisfies web-native interaction contracts", async ({ page }) => {
 ```
 
 - **Default (`await audit(page)`):** runs strictly read-only **Layer 1a** structural, semantic, `#hash`, and WCAG 2.5.8 target-geometry checks across `document.body`, verified non-mutating via `MutationObserver.takeRecords()`. Behavioral rules explicitly report `"not-probed"` instead of passing without evidence.
-- **Opt-in (`{ probe: true }`):** adds **Layer 1b** behavioral probes — viewport resize survival (`360px`), overlay open → Tab explore → Escape close → focus return. Pass `{ probeClicks: true }` to also check safe non-form buttons for label-swapping invokes missing `aria-pressed`.
+- **Opt-in (`{ probe: true }`):** adds **Layer 1b** behavioral probes — viewport resize survival (`360px`), overlay open → Tab explore → Escape close → focus return, and scrollable-region plain-`Tab` reachability. Pass `{ probeClicks: true }` to also check safe non-form buttons for label-swapping invokes missing `aria-pressed`.
 
 ## Four-Layer Epistemic Model
 
@@ -36,8 +36,8 @@ Every claim in Axiomatic Interaction is partitioned by what the measurement tool
 
 | Layer | Mechanism | What It Verifies | What It Cannot Claim |
 | :--- | :--- | :--- | :--- |
-| **Layer 1a (Static)** | `audit(page)` / `auditSnapshot(root)` | Nested interactive controls, native roles & toggle stability, drag/slider/hover static parity, `#hash` arrival styles, WCAG 2.5.8 target geometry, zero DOM mutation. | Live overlay dismissal, focus survival, or OS assistive-technology speech. |
-| **Layer 1b (Probed)** | `audit(page, { probe: true })` | Live viewport resize survival, overlay `Escape` dismissal, explore-without-commit, focus return after close, optional label-swap click check. | Physical Android Back, Xbox **B**, iOS VoiceOver Z-scrub, Switch Control grouping, or CJK IME candidate menus. |
+| **Layer 1a (Static)** | `audit(page)` / `auditSnapshot(root)` | Nested interactive controls, native roles & toggle stability, drag/slider/hover static parity, `#hash` arrival styles, WCAG 2.5.8 target geometry, overflowing scroll-region coverage, zero DOM mutation. | Live overlay dismissal, focus survival, or OS assistive-technology speech. |
+| **Layer 1b (Probed)** | `audit(page, { probe: true })` | Live viewport resize survival, overlay `Escape` dismissal, explore-without-commit, focus return after close, plain-`Tab` scroll-region reachability, optional label-swap click check. | Physical Android Back, Xbox **B**, iOS VoiceOver Z-scrub, Switch Control grouping, or CJK IME candidate menus. |
 | **Automated Layer 2 CI** | GitHub Actions (`Guidepup` NVDA, nightly `Guidepup` VoiceOver, Android Emulator API 36) | Real Windows NVDA speech smoke, nightly macOS Safari VoiceOver smoke, and Android API 36 `adb` `KEYCODE_BACK` close requests against `layer2/dist/`. | Human speech-cadence review, iOS Switch Control, physical Xbox Edge firmware, mobile Gboard CJK IME, or Apple Vision Pro. |
 | **Physical Layer 2 Hardware** | [Isolated 7-Station Rig](/rig/index.html) (`pnpm layer2:serve`) | Real hardware qualification across 5 active platforms (`0 of 5` recorded so far) + Apple Vision Pro (`[Unverified / Gap — hardware pending]`). | Automated regression gating on every pull request. |
 
@@ -46,7 +46,7 @@ Every claim in Axiomatic Interaction is partitioned by what the measurement tool
 - **Adopt:**
   - [Quick Start & Epistemic Model](guides/index.md) — five-minute Playwright setup, Layer 1a vs. Layer 1b options, and epistemic boundaries.
   - [Interactive Patterns Cookbook](guides/patterns.md) — Copyable HTML/CSS/JS recipes paired with 3 live interactive proofs (IME & platform dismissal, exploration vs. commitment, focus continuity & reorder boundaries).
-  - [Playwright Auditor & 10 Rules](guides/auditor.md) — CI integration, `bin/audit-url.ts` CLI, and the complete 10-rule semantic reference table.
+  - [Playwright Auditor & 11 Rules](guides/auditor.md) — CI integration, `bin/audit-url.ts` CLI, and the complete 11-rule semantic reference table.
   - [Layer 2 Physical-Device Protocol](guides/layer2-protocol.md) — 10-minute physical hardware smoke scripts and direct link to the [standalone 7-station Rig](/rig/index.html).
 - **Reference & Explanation:**
   - [Verification Ledger](guides/verification.md) — Reconciled Automated Layer 2 CI status vs. Manual Physical Hardware qualification matrix.
