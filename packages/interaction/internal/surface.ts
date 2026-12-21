@@ -1,6 +1,6 @@
 /**
  * Non-mutating DOM surface recovery and modality projections:
- * - `recoverAuditSurface`: stops, overlays, landmark regions, pointer suspects
+ * - `recoverAuditSurface`: stops, overlays, landmark and scroll regions, pointer suspects
  * - `computeSpatialNavNext`: 2D D-pad ray-casting projection
  * - `computeSwitchScanStats`: iOS Switch Control item-grouping step model
  * - `buildAgentYaml`: declarative accessibility-tree projection for agents
@@ -24,6 +24,7 @@ import {
   readCheckedState,
   toBoxRect,
 } from "./dom.ts";
+import { recoverScrollRegions } from "./scroll-regions.ts";
 import type {
   AuditSurface,
   RecoveredOverlay,
@@ -238,7 +239,8 @@ export function recoverAuditSurface(stageEl: Element): AuditSurface {
       };
     });
 
-  return { stops, overlays, regions, pointerCursorSuspects };
+  const scrollRegions = recoverScrollRegions(stageEl);
+  return { stops, overlays, regions, scrollRegions, pointerCursorSuspects };
 }
 
 export function computeSpatialNavNext(

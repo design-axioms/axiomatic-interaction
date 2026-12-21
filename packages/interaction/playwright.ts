@@ -3,8 +3,8 @@
  *
  * Injects the bundled read-only browser auditor into a Playwright `Page`,
  * optionally drives real Layer 1b behavioral probes (resize survival,
- * overlay dismissal, explore-without-commit, focus return, and button
- * label-swap checks), and returns a pure JSON-serializable `AuditReport`.
+ * overlay dismissal, explore-without-commit, focus return, scroll reachability,
+ * and button label-swap checks), and returns a JSON-serializable `AuditReport`.
  */
 
 import fs from "node:fs";
@@ -40,7 +40,7 @@ export interface PlaywrightPageLike {
 export interface AuditOptions {
   /** CSS selector for the audited root element. Defaults to `"body"` (includes header, nav, main, footer). */
   readonly root?: string;
-  /** Run live Layer 1b behavioral probes (resize survival, overlay close/explore/focus-return). Default: `false`. */
+  /** Run live Layer 1b probes (resize, overlay close/explore/focus-return, scroll reachability). Default: `false`. */
   readonly probe?: boolean;
   /** Also click safe non-navigation toggle buttons to check for label-swapping invokes. Default: `false`. */
   readonly probeClicks?: boolean;
@@ -65,25 +65,19 @@ export interface AuditReport extends SerializedAuditSnapshot {
   readonly probes?: AuditProbeSummary;
 }
 
-interface BrowserAuditorGlobal {
-  auditSnapshot(stageEl: Element, observed?: ObservedRuntimeEvidence): unknown;
-  serializeAuditSnapshot(snapshot: unknown): SerializedAuditSnapshot;
-  recoverAuditSurface(stageEl: Element): {
-    readonly stops: readonly {
-      readonly el: HTMLElement;
-      readonly nonSemantic: boolean;
-      readonly nativelyDisabled: boolean;
-      readonly role: string;
-      readonly accName: string;
-    }[];
-    readonly overlays: readonly {
-      readonly el: HTMLElement;
-      readonly open: boolean;
-      readonly modal: boolean;
-    }[];
+type BrowserAuditorGlobal = typeof import("./auditor.ts");
+
+type ScrollObservation = NonNullable<
+  ObservedRuntimeEvidence["scrollRegions"]
+>[number];
+
+interface ScrollProbeWindow extends Window {
+  __axmLoadedAuditor: BrowserAuditorGlobal;
+  __axmScrollProbe?: {
+    start(index: number): boolean;
+    read(index: number): "reached" | "skipped" | null;
+    restore(): void;
   };
-  getAccessibleName(el: Element): string;
-  isElementVisible(el: Element | null | undefined): boolean;
 }
 
 let cachedIife: string | null = null;
@@ -201,6 +195,138 @@ async function ensureAuditorLoaded(page: PlaywrightPageLike): Promise<void> {
   );
 }
 
+async function probeScrollRegions(
+  page: PlaywrightPageLike,
+  rootSelector: string,
+): Promise<ScrollObservation[]> {
+  const { targets, positiveTabindex } = await page.evaluate((sel: string) => {
+    const win = window as unknown as ScrollProbeWindow;
+    const api = win.__axmLoadedAuditor;
+    const root = (sel ? document.querySelector(sel) : null) ?? document.body;
+    const { scrollRegions } = api.recoverAuditSurface(root);
+    const targets = scrollRegions
+      .flatMap(({ el, tabindex, hasSequentialFocusableDescendant }, index) =>
+        hasSequentialFocusableDescendant || (tabindex !== null && tabindex < 0)
+          ? []
+          : [{ index, selector: api.describeElement(el) }],
+      )
+      .slice(0, 12);
+    if (!targets.length) return { targets, positiveTabindex: false };
+
+    const { order, stops, positiveTabindex } =
+      api.getScrollProbeOrder(document);
+    if (positiveTabindex) return { targets, positiveTabindex };
+
+    const active = () => {
+      let el = document.activeElement;
+      while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+      return el as HTMLElement | null;
+    };
+    const original = active();
+    const selection = document.getSelection();
+    const range = selection?.rangeCount
+      ? selection.getRangeAt(0).cloneRange()
+      : null;
+    let resetSelection = false;
+    const positions = new Map(order.map((el, i) => [el, i]));
+    const offsets = order
+      .filter(
+        (el) =>
+          el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth,
+      )
+      .map((el) => ({ el, left: el.scrollLeft, top: el.scrollTop }));
+    const viewport = { left: window.scrollX, top: window.scrollY };
+
+    win.__axmScrollProbe = {
+      start(index) {
+        const target = scrollRegions[index]!.el;
+        const position = positions.get(target);
+        if (!target.isConnected || position === undefined) return false;
+        const previous = stops.findLast((el) => positions.get(el)! < position);
+        if (previous) {
+          (previous as HTMLElement).focus({ preventScroll: true });
+          return previous.matches(":focus");
+        }
+        // Blur alone can leave the browser's sequential navigation start at
+        // the previously focused control instead of the top of the document.
+        active()?.blur();
+        selection?.collapse(document.body, 0);
+        resetSelection = true;
+        return true;
+      },
+      read(index) {
+        const target = scrollRegions[index]!.el;
+        if (!target.isConnected) return null;
+        if (target.matches(":focus")) return "reached";
+        const focused = active();
+        if (focused && (positions.get(focused) ?? -1) > positions.get(target)!)
+          return "skipped";
+        return null;
+      },
+      restore() {
+        if (resetSelection) {
+          selection?.removeAllRanges();
+          if (range) selection?.addRange(range);
+        }
+        if (original && original !== document.body)
+          original.focus({ preventScroll: true });
+        else active()?.blur();
+        for (const { el, left, top } of offsets) {
+          if (el.scrollLeft !== left || el.scrollTop !== top)
+            el.scrollTo({ left, top, behavior: "instant" });
+        }
+        window.scrollTo({ ...viewport, behavior: "instant" });
+      },
+    };
+    return { targets, positiveTabindex };
+  }, rootSelector);
+
+  if (!targets.length) return [];
+  if (positiveTabindex)
+    return targets.map((target) => ({
+      ...target,
+      outcome: "positive-tabindex",
+    }));
+
+  const observations: ScrollObservation[] = [];
+  try {
+    for (const { index, selector } of targets) {
+      let outcome: ScrollObservation["outcome"] = "inconclusive";
+      if (
+        await page.evaluate(
+          (i: number) =>
+            (window as unknown as ScrollProbeWindow).__axmScrollProbe!.start(i),
+          index,
+        )
+      ) {
+        for (let step = 0; step < 8; step++) {
+          await page.keyboard.press("Tab");
+          const result = await page.evaluate(
+            (i: number) =>
+              (window as unknown as ScrollProbeWindow).__axmScrollProbe!.read(
+                i,
+              ),
+            index,
+          );
+          if (result) {
+            outcome = result;
+            break;
+          }
+        }
+      }
+      observations.push({ index, selector, outcome });
+    }
+  } finally {
+    await page.evaluate(() => {
+      const win = window as unknown as ScrollProbeWindow;
+      const probe = win.__axmScrollProbe;
+      delete win.__axmScrollProbe;
+      probe?.restore();
+    });
+  }
+  return observations;
+}
+
 async function runSerializedSnapshot(
   page: PlaywrightPageLike,
   rootSelector: string,
@@ -233,7 +359,7 @@ async function runSerializedSnapshot(
  * By default (`probe: false`), runs strictly read-only Layer 1a checks on
  * `document.body` and returns serializable JSON (with behavioral rules reported
  * honestly as `"not-probed"`). Pass `{ probe: true }` to execute real
- * resize, overlay dismissal, explore-without-commit, and focus-return probes.
+ * resize, overlay dismissal, exploration, focus-return, and scroll reachability probes.
  */
 export async function audit(
   page: PlaywrightPageLike,
@@ -636,7 +762,13 @@ export async function audit(
       }
     }
 
-    // Probe 3 (opt-in): Check safe non-form buttons (with or without IDs) for
+    // Probe 3: Verify scroll reachability using the engine's ordinary Tab path.
+    observed = {
+      ...observed,
+      scrollRegions: await probeScrollRegions(page, rootSelector),
+    };
+
+    // Probe 4 (opt-in): Check safe non-form buttons (with or without IDs) for
     // binary label-swapping invokes without aria-pressed.
     if (runClickProbes) {
       const candidateButtons = await page.evaluate((sel: string) => {

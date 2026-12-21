@@ -56,6 +56,7 @@ import {
   type ObservedRuntimeEvidence,
   type RecoveredOverlay,
   type RecoveredRegion,
+  type RecoveredScrollRegion,
   type RecoveredStop,
   type SerializedAuditFinding,
   type SerializedAuditSnapshot,
@@ -67,6 +68,8 @@ import {
   type SwitchScanStats,
   type TargetSeparationResult,
 } from "./internal/types.ts";
+
+export { getScrollProbeOrder } from "./internal/scroll-regions.ts";
 
 export {
   AUDIT_RULES,
@@ -103,6 +106,7 @@ export type {
   ObservedRuntimeEvidence,
   RecoveredOverlay,
   RecoveredRegion,
+  RecoveredScrollRegion,
   RecoveredStop,
   SerializedAuditFinding,
   SerializedAuditSnapshot,
@@ -810,7 +814,84 @@ export function auditSnapshot(
     detail: spacingDetail,
   });
 
-  // 10. read-only-audit (axiomatic-policy — verified via live MutationObserver.takeRecords())
+  // 10. scrollable-region-focusable (normative-spec)
+  let scrollStatus: AuditStatus = "pass";
+  const scrollIssues: string[] = [];
+  for (const [index, region] of surface.scrollRegions.entries()) {
+    const { el, tabindex, hasSequentialFocusableDescendant } = region;
+    if (hasSequentialFocusableDescendant) continue;
+    if (
+      tabindex === -1 &&
+      (el.getRootNode() as Document | ShadowRoot).activeElement === el
+    )
+      continue;
+
+    const selector = describeElement(el);
+    const optedOut = tabindex !== null && tabindex < 0;
+    const outcome = optedOut
+      ? undefined
+      : observed.scrollRegions?.find(
+          (entry) => entry.index === index && entry.selector === selector,
+        )?.outcome;
+    const skipped = outcome === "skipped";
+    const inconclusive =
+      outcome === "inconclusive" || outcome === "positive-tabindex";
+    // Native focus in one engine cannot establish portability to WebKit.
+    if (tabindex !== null && tabindex >= 0 && !skipped && !inconclusive)
+      continue;
+
+    const messages: string[] = [];
+    if (skipped) {
+      messages.push(
+        `Tab skipped overflowing scroll container ${selector}; its clipped content is unreachable by keyboard (WCAG 2.1.1).`,
+      );
+      scrollStatus = "fail";
+    } else {
+      if (scrollStatus === "pass") scrollStatus = "warn";
+      if (tabindex === null || optedOut) {
+        messages.push(
+          `Overflowing scroll container ${selector} has no sequentially focusable descendant and ${optedOut ? `tabindex="${tabindex}" excludes it from Tab order` : "no valid tabindex"}. WebKit will not make it a Tab stop (WebKit #190870). Use <axiomatic-scroll> or a Layout Shelf, which add tabindex="0" only while overflowing.`,
+        );
+      }
+      if (inconclusive) {
+        messages.push(
+          `Tab reachability of ${selector} was not verified${outcome === "positive-tabindex" ? " because the page uses positive tabindex" : " within the probe budget"}.`,
+        );
+      }
+    }
+    const message = messages.join(" ");
+    scrollIssues.push(message);
+    pushFinding(
+      {
+        rule: "scrollable-region-focusable",
+        subrule: skipped
+          ? "tab-skipped"
+          : inconclusive
+            ? "tab-unverified"
+            : "missing-scroll-stop",
+        severity: skipped ? "error" : "warning",
+        category: "normative-spec",
+        scope: skipped || inconclusive ? "behavioral" : "static",
+        selector,
+        label: selector,
+        message,
+        evidence: { tabindex, outcome },
+      },
+      el,
+    );
+  }
+  results.push({
+    id: "scrollable-region-focusable",
+    title: "Scrollable regions are keyboard reachable",
+    category: "normative-spec",
+    scope: "static",
+    status: scrollStatus,
+    detail:
+      scrollIssues.join(" | ") ||
+      `No missing keyboard stops across ${surface.scrollRegions.length} overflowing scroll region(s).`,
+  });
+
+  // 11. read-only-audit (axiomatic-policy — verified via live MutationObserver.takeRecords())
   const mutated = observed.observerMutatedDom === true || observedMutations > 0;
   let readOnlyStatus: AuditStatus;
   let readOnlyDetail: string;

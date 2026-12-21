@@ -319,18 +319,24 @@ export function toBoxRect(rect: DOMRect): BoxRect {
   };
 }
 
-export function isScrollableContainer(el: HTMLElement): boolean {
-  const view = el.ownerDocument.defaultView;
-  if (!view) return false;
-  const style = view.getComputedStyle(el);
-  const ox = style.overflowX;
-  const oy = style.overflowY;
-  const allowsScroll =
-    ox === "auto" || ox === "scroll" || oy === "auto" || oy === "scroll";
-  if (!allowsScroll) return false;
-  return (
-    el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2
-  );
+// Shared policy with @design-axioms/layout's scroll-reachability bridge.
+export const SCROLL_OVERFLOW_TOLERANCE_PX = 2;
+
+export function scrollableAxes(el: Element) {
+  const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+  return {
+    x:
+      (style?.overflowX === "auto" || style?.overflowX === "scroll") &&
+      el.scrollWidth - el.clientWidth > SCROLL_OVERFLOW_TOLERANCE_PX,
+    y:
+      (style?.overflowY === "auto" || style?.overflowY === "scroll") &&
+      el.scrollHeight - el.clientHeight > SCROLL_OVERFLOW_TOLERANCE_PX,
+  };
+}
+
+export function isScrollableContainer(el: Element): boolean {
+  const { x, y } = scrollableAxes(el);
+  return x || y;
 }
 
 export function readCheckedState(el: HTMLElement): string | null {
