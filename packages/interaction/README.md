@@ -24,7 +24,7 @@ test("page meets web-native interaction rules", async ({ page }) => {
   expect(staticReport.passed).toBe(true);
   expect(staticReport.domUnchanged).toBe(true);
 
-  // Layer 1b (opt-in): live resize, overlay dismissal, explore-without-commit, focus return
+  // Layer 1b (opt-in): live resize, overlay dismissal, explore-without-commit, focus return, scroll reachability
   const probedReport = await audit(page, { probe: true });
   expect(probedReport.passed).toBe(true);
 });
@@ -32,7 +32,7 @@ test("page meets web-native interaction rules", async ({ page }) => {
 
 Every rule reports:
 
-- `id`: descriptive kebab-case identifier (`no-nested-interactive`, `semantic-controls-and-toggles`, `native-close-request`, `explore-without-commit`, `state-survives-resize`, `focus-survives-close`, `pointer-drag-parity`, `hash-target-visible`, `target-size-minimum`, `read-only-audit`)
+- `id`: descriptive kebab-case identifier (`no-nested-interactive`, `semantic-controls-and-toggles`, `native-close-request`, `explore-without-commit`, `state-survives-resize`, `focus-survives-close`, `pointer-drag-parity`, `hash-target-visible`, `target-size-minimum`, `scrollable-region-focusable`, `read-only-audit`)
 - `category`: `"normative-spec"` (HTML / WAI-ARIA / WCAG requirement), `"axiomatic-policy"` (opinionated web-native discipline), or `"model-advisory"` (coarse-input / ergonomic advisory)
 - `scope`: `"static"` or `"behavioral"` (behavioral rules always report `"not-probed"` unless `{ probe: true }` supplies observed evidence)
 - `status`: `"pass" | "warn" | "fail" | "not-probed"`

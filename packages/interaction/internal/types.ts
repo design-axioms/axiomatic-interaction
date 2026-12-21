@@ -17,6 +17,7 @@ export type AuditRuleId =
   | "pointer-drag-parity"
   | "hash-target-visible"
   | "target-size-minimum"
+  | "scrollable-region-focusable"
   | "read-only-audit";
 
 export interface AuditRuleMeta {
@@ -78,6 +79,12 @@ export const AUDIT_RULES: readonly AuditRuleMeta[] = [
   {
     id: "target-size-minimum",
     title: "Non-overlapping targets and WCAG 2.5.8 spacing",
+    category: "normative-spec",
+    scope: "static",
+  },
+  {
+    id: "scrollable-region-focusable",
+    title: "Scrollable regions are keyboard reachable",
     category: "normative-spec",
     scope: "static",
   },
@@ -180,8 +187,15 @@ export interface SerializedRegion {
   readonly rect: RecoveredRegion["rect"];
 }
 
+export interface RecoveredScrollRegion {
+  readonly el: HTMLElement;
+  readonly tabindex: number | null;
+  readonly hasSequentialFocusableDescendant: boolean;
+}
+
 export interface AuditSurface {
   readonly stops: RecoveredStop[];
+  readonly scrollRegions: RecoveredScrollRegion[];
   readonly overlays: RecoveredOverlay[];
   readonly regions: RecoveredRegion[];
   readonly pointerCursorSuspects: readonly HTMLElement[];
@@ -248,6 +262,12 @@ export interface AuditResultItem {
 }
 
 export interface ObservedRuntimeEvidence {
+  readonly scrollRegions?: readonly {
+    readonly index: number;
+    readonly selector: string;
+    readonly outcome:
+      "reached" | "skipped" | "inconclusive" | "positive-tabindex";
+  }[];
   readonly labelSwapInvokes?: readonly string[] | undefined;
   readonly closeRequestFailed?: boolean | undefined;
   readonly closeRequestVerified?: boolean | undefined;

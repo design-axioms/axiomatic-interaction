@@ -125,7 +125,7 @@ test.describe("Built Typebook Docs & Isolated Layer 2 Rig Audit", () => {
       expect(failures, `failed audit rules on ${route}`).toEqual([]);
     }
 
-    // Verify all 10 exported semantic rule IDs are documented in auditor.html
+    // Verify all exported semantic rule IDs are documented in auditor.html
     await page.goto(`${baseUrl}/getting-started/auditor.html`, {
       waitUntil: "networkidle",
     });
