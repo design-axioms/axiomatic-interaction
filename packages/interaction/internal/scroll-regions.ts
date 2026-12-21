@@ -33,7 +33,10 @@ function rendered(el: Element): boolean {
   }
   return (
     el.getClientRects().length > 0 &&
-    el.ownerDocument.defaultView?.getComputedStyle(el).visibility === "visible"
+    el.ownerDocument.defaultView?.getComputedStyle(el).visibility ===
+      "visible" &&
+    (typeof el.checkVisibility !== "function" ||
+      el.checkVisibility({ visibilityProperty: true }))
   );
 }
 

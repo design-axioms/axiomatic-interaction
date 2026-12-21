@@ -58,6 +58,8 @@ test("only the innermost region without a rendered sequential descendant reports
     <div class="port" id="excluded-children">${wide}
       <button hidden>Hidden</button><button inert>Inert</button><input type="hidden">
       <button aria-hidden="true">Hidden</button><button style="visibility:hidden">Invisible</button>
+      <div style="content-visibility:hidden"><a href="#">CV Hidden</a></div>
+      <details><a href="#">Closed Details</a></details>
       <button tabindex="-1">Negative</button><span contenteditable="false">Not editable</span>
       <fieldset disabled><legend>Title</legend><legend><input></legend><button>Disabled</button></fieldset>
     </div>
