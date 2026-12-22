@@ -1268,4 +1268,68 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       true,
     );
   });
+
+  test("wrapped multi-line inline links do not trigger false-positive overlap or WCAG 2.5.8 collisions against siblings in the line-wrap void", async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            body { margin: 24px; font: 16px/1.6 system-ui, sans-serif; }
+            p { width: 340px; margin: 0; position: relative; }
+            .void-btn {
+              position: absolute;
+              left: 0;
+              top: 0;
+              width: 20px;
+              height: 20px;
+              padding: 0;
+              border: 0;
+            }
+          </style>
+        </head>
+        <body>
+          <p>
+            <button type="button" class="void-btn" aria-label="Pin">+</button>
+            <span style="display:inline-block;width:230px"></span><a id="wrapped" href="#one">WebKit Bug #190870</a>,
+            <a id="sibling" href="#two">#277290</a> for keyboard scroll reachability context.
+          </p>
+          <div id="one" tabindex="-1"></div>
+          <div id="two" tabindex="-1"></div>
+        </body>
+      </html>
+    `);
+
+    // Confirm the fixture actually triggers the multi-line union bounding box overlap.
+    const geometry = await page.evaluate(() => {
+      const wrapped = document.getElementById("wrapped")!;
+      const sibling = document.getElementById("sibling")!;
+      const wr = wrapped.getBoundingClientRect();
+      const sr = sibling.getBoundingClientRect();
+      const xOverlap =
+        Math.min(wr.right, sr.right) - Math.max(wr.left, sr.left);
+      const yOverlap =
+        Math.min(wr.bottom, sr.bottom) - Math.max(wr.top, sr.top);
+      return {
+        wrappedFragments: wrapped.getClientRects().length,
+        unionOverlaps: xOverlap > 1.5 && yOverlap > 1.5,
+      };
+    });
+    expect(geometry.wrappedFragments).toBeGreaterThanOrEqual(2);
+    expect(geometry.unionOverlaps).toBe(true);
+
+    const cleanReport = await audit(page);
+    expect(cleanReport.hardFailures).toEqual([]);
+
+    // Genuine overlap on an actual line fragment must still fail.
+    await page.addStyleTag({
+      content: "#sibling { position: relative; margin-left: -30px; }",
+    });
+    const overlapReport = await audit(page);
+    expect(overlapReport.hardFailures.some((f) => f.type === "overlap")).toBe(
+      true,
+    );
+  });
 });

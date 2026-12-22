@@ -13,6 +13,7 @@ import {
   clipRectByExclusiveAncestors,
   collectClippingAncestors,
   shareClippingChain,
+  type AncestorClipBox,
 } from "./clipping.ts";
 import { recoverAuditSurface } from "./surface.ts";
 import type {
@@ -131,6 +132,89 @@ function isRectContained(inner: BoxRect, outer: BoxRect): boolean {
   );
 }
 
+export interface FragmentOverlap {
+  readonly xOverlap: number;
+  readonly yOverlap: number;
+  readonly insetOverlap: boolean;
+}
+
+/**
+ * Finds the largest real overlap (>1.5px on both axes) between two sets of
+ * fragment rects. Multi-line wrapped inline elements (and multi-column
+ * fragmented boxes) have a union `getBoundingClientRect()` that spans empty
+ * line-wrap void; checking actual client rect fragments avoids false-positive
+ * overlap findings against sibling controls that sit inside that void.
+ */
+export function findFragmentOverlap(
+  aFragments: readonly BoxRect[],
+  bFragments: readonly BoxRect[],
+): FragmentOverlap | null {
+  let best: FragmentOverlap | null = null;
+  let bestArea = 0;
+
+  for (const ra of aFragments) {
+    for (const rb of bFragments) {
+      const xOverlap =
+        Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+      const yOverlap =
+        Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+      if (xOverlap > 1.5 && yOverlap > 1.5) {
+        const area = xOverlap * yOverlap;
+        if (!best || area > bestArea) {
+          bestArea = area;
+          best = {
+            xOverlap,
+            yOverlap,
+            insetOverlap: isRectContained(ra, rb) || isRectContained(rb, ra),
+          };
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
+function collectRawFragmentRects(
+  el: HTMLElement,
+  boundingRect: BoxRect,
+): readonly BoxRect[] {
+  if (typeof el.getClientRects !== "function") return [boundingRect];
+  const raw = el.getClientRects();
+  if (raw.length <= 1) return [boundingRect];
+  const fragments: BoxRect[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i];
+    if (!r || r.width <= 0 || r.height <= 0) continue;
+    fragments.push({
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+      cx: r.left + r.width / 2,
+      cy: r.top + r.height / 2,
+    });
+  }
+  return fragments.length > 1 ? fragments : [boundingRect];
+}
+
+function clipFragmentRects(
+  fragments: readonly BoxRect[],
+  ownClippers: readonly AncestorClipBox[],
+  otherClippers: readonly AncestorClipBox[],
+  sameClipChain: boolean,
+): readonly BoxRect[] {
+  if (sameClipChain) return fragments;
+  const clipped: BoxRect[] = [];
+  for (const frag of fragments) {
+    const next = clipRectByExclusiveAncestors(frag, ownClippers, otherClippers);
+    if (next) clipped.push(next);
+  }
+  return clipped;
+}
+
 export function computeTargetSeparation(
   stageEl: Element,
   surface: AuditSurface = recoverAuditSurface(stageEl),
@@ -145,6 +229,15 @@ export function computeTargetSeparation(
     (s) => !s.nonSemantic && !s.nativelyDisabled,
   );
   const clipChains = focusable.map((s) => collectClippingAncestors(s.el));
+  const rawFragmentCache = new Map<number, readonly BoxRect[]>();
+  const getRawFragments = (idx: number): readonly BoxRect[] => {
+    const cached = rawFragmentCache.get(idx);
+    if (cached) return cached;
+    const stop = focusable[idx];
+    const frags = stop ? collectRawFragmentRects(stop.el, stop.rect) : [];
+    rawFragmentCache.set(idx, frags);
+    return frags;
+  };
   const hardFailures: SpacingIssue[] = [];
   const coarseWarnings: SpacingIssue[] = [];
 
@@ -175,9 +268,29 @@ export function computeTargetSeparation(
         const bProse = isInlineTextConstrainedTarget(b.el);
         const bUndersized =
           !bProse && (b.rect.width < 24 || b.rect.height < 24);
-        if (wcag258CircleCollides(aEffective, bEffective, bUndersized)) {
-          collides24Circle = true;
-          break;
+        const circleCircleCollides =
+          bUndersized &&
+          Math.hypot(
+            aEffective.cx - bEffective.cx,
+            aEffective.cy - bEffective.cy,
+          ) <
+            24 - 1e-6;
+        if (
+          circleCircleCollides ||
+          circleIntersectsRect(aEffective.cx, aEffective.cy, 12, bEffective)
+        ) {
+          const bRaw = circleCircleCollides ? [] : getRawFragments(j);
+          const collides =
+            circleCircleCollides ||
+            bRaw.length <= 1 ||
+            clipFragmentRects(bRaw, bClippers, aClippers, sameClipChain).some(
+              (bf) =>
+                circleIntersectsRect(aEffective.cx, aEffective.cy, 12, bf),
+            );
+          if (collides) {
+            collides24Circle = true;
+            break;
+          }
         }
       }
       if (collides24Circle) {
@@ -237,36 +350,77 @@ export function computeTargetSeparation(
         Math.min(aRect.right, bRect.right) - Math.max(aRect.left, bRect.left);
       const yOverlap =
         Math.min(aRect.bottom, bRect.bottom) - Math.max(aRect.top, bRect.top);
+      let aFrags: readonly BoxRect[] = [aRect];
+      let bFrags: readonly BoxRect[] = [bRect];
       if (xOverlap > 1.5 && yOverlap > 1.5) {
-        const insetOverlap =
-          isRectContained(aRect, bRect) || isRectContained(bRect, aRect);
-        hardFailures.push({
-          tier: "hard-fail",
-          category: "normative-spec",
-          type: "overlap",
-          el: b.el,
-          label: `${a.accName || a.tag} \u2194 ${b.accName || b.tag}`,
-          detail: insetOverlap
-            ? `Interactive hit boxes overlap by ${Math.round(xOverlap)}x${Math.round(yOverlap)}px (inset border-box overlap inside host padding/box; render auxiliary action as an adjacent non-overlapping sibling)`
-            : `Interactive hit boxes overlap by ${Math.round(xOverlap)}x${Math.round(yOverlap)}px`,
-        });
-        continue;
+        const aRaw = getRawFragments(i);
+        const bRaw = getRawFragments(j);
+        let overlap: FragmentOverlap | null;
+        if (aRaw.length <= 1 && bRaw.length <= 1) {
+          overlap = {
+            xOverlap,
+            yOverlap,
+            insetOverlap:
+              isRectContained(aRect, bRect) || isRectContained(bRect, aRect),
+          };
+        } else {
+          aFrags =
+            aRaw.length <= 1
+              ? [aRect]
+              : clipFragmentRects(aRaw, aClippers, bClippers, sameClipChain);
+          bFrags =
+            bRaw.length <= 1
+              ? [bRect]
+              : clipFragmentRects(bRaw, bClippers, aClippers, sameClipChain);
+          overlap = findFragmentOverlap(aFrags, bFrags);
+        }
+
+        if (overlap) {
+          hardFailures.push({
+            tier: "hard-fail",
+            category: "normative-spec",
+            type: "overlap",
+            el: b.el,
+            label: `${a.accName || a.tag} \u2194 ${b.accName || b.tag}`,
+            detail: overlap.insetOverlap
+              ? `Interactive hit boxes overlap by ${Math.round(overlap.xOverlap)}x${Math.round(overlap.yOverlap)}px (inset border-box overlap inside host padding/box; render auxiliary action as an adjacent non-overlapping sibling)`
+              : `Interactive hit boxes overlap by ${Math.round(overlap.xOverlap)}x${Math.round(overlap.yOverlap)}px`,
+          });
+          continue;
+        }
       }
 
-      const dist = Math.hypot(aRect.cx - bRect.cx, aRect.cy - bRect.cy);
-      const horizGap = Math.max(
-        0,
-        Math.max(aRect.left - bRect.right, bRect.left - aRect.right),
-      );
-      const vertGap = Math.max(
-        0,
-        Math.max(aRect.top - bRect.bottom, bRect.top - aRect.bottom),
-      );
-      const edgeGap = Math.hypot(horizGap, vertGap);
+      if (aFrags.length === 0 || bFrags.length === 0) continue;
+
+      let dist = Infinity;
+      let horizGap = Infinity;
+      let edgeGap = Infinity;
+      for (const ra of aFrags) {
+        for (const rb of bFrags) {
+          const hGap = Math.max(
+            0,
+            Math.max(ra.left - rb.right, rb.left - ra.right),
+          );
+          const vGap = Math.max(
+            0,
+            Math.max(ra.top - rb.bottom, rb.top - ra.bottom),
+          );
+          const eGap = Math.hypot(hGap, vGap);
+          const cDist = Math.hypot(ra.cx - rb.cx, ra.cy - rb.cy);
+          if (eGap < edgeGap || (eGap === edgeGap && cDist < dist)) {
+            edgeGap = eGap;
+            horizGap = hGap;
+            dist = cDist;
+          }
+        }
+      }
+
       // Two adjacent, non-overlapping, vertically stacked single-action rows
       // meet WCAG 2.5.8 at 0px gap: >= 24px tall on fine-pointer desktop chrome
       // (e.g., dense trees/sidebars) and >= 44px tall on coarse-pointer touch.
       const isFullRowPair =
+        aFrags.length === 1 &&
+        bFrags.length === 1 &&
         horizGap === 0 &&
         aRect.width >= 44 &&
         aRect.height >= fullRowMinHeight &&
