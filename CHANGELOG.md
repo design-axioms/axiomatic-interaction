@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-22)
+
+* @design-axioms/interaction 0.1.0-alpha.9 (patch)
+
+#### :bug: Bug Fix
+* `@design-axioms/interaction`
+  * [#20](https://github.com/design-axioms/axiomatic-interaction/pull/20) Check line-box fragments for multi-line inline target separation ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-21)
 
 * @design-axioms/interaction 0.1.0-alpha.8 (minor)
