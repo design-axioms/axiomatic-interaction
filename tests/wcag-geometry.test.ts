@@ -5,6 +5,7 @@ import {
   wcag258CircleCollides,
 } from "../packages/interaction/auditor.ts";
 import type { BoxRect } from "../packages/interaction/auditor.ts";
+import { findFragmentOverlap } from "../packages/interaction/internal/target-separation.ts";
 
 function makeRect(
   left: number,
@@ -51,5 +52,26 @@ describe("WCAG 2.5.8 true 24px circle spacing geometry", () => {
     const a = makeRect(0, 0, 23.6, 24); // cx = 11.8
     const b = makeRect(23.6, 0, 24, 24); // nearest point x = 23.6, dist = 11.8 < 12
     assert.equal(wcag258CircleCollides(a, b, false), true);
+  });
+});
+
+describe("multi-line inline fragment overlap geometry", () => {
+  it("reports no overlap when a sibling sits in the empty void of a wrapped link's union bounding box", () => {
+    // Link A wraps from the right edge of line 1 to the left edge of line 2.
+    const linkAFragments = [makeRect(320, 0, 80, 20), makeRect(0, 24, 60, 20)];
+    // Link B sits on line 2 to the right of Link A's second fragment — completely
+    // inside Link A's union bounding box [0..400, 0..44], yet disjoint from both fragments.
+    const linkBFragments = [makeRect(72, 24, 64, 20)];
+    assert.equal(findFragmentOverlap(linkAFragments, linkBFragments), null);
+  });
+
+  it("reports the real fragment overlap when two fragments genuinely intersect", () => {
+    const linkAFragments = [makeRect(320, 0, 80, 20), makeRect(0, 24, 80, 20)];
+    const linkBFragments = [makeRect(60, 24, 64, 20)];
+    const overlap = findFragmentOverlap(linkAFragments, linkBFragments);
+    assert.ok(overlap);
+    assert.equal(overlap.xOverlap, 20);
+    assert.equal(overlap.yOverlap, 20);
+    assert.equal(overlap.insetOverlap, false);
   });
 });
