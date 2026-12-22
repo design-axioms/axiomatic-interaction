@@ -1,18 +1,18 @@
 {
   "solution": {
     "@design-axioms/interaction": {
-      "impact": "minor",
-      "oldVersion": "0.1.0-alpha.7",
-      "newVersion": "0.1.0-alpha.8",
+      "impact": "patch",
+      "oldVersion": "0.1.0-alpha.8",
+      "newVersion": "0.1.0-alpha.9",
       "tagName": "alpha",
       "constraints": [
         {
-          "impact": "minor",
-          "reason": "Appears in changelog section :rocket: Enhancement"
+          "impact": "patch",
+          "reason": "Appears in changelog section :bug: Bug Fix"
         }
       ],
       "pkgJSONPath": "./packages/interaction/package.json"
     }
   },
-  "description": "## Release (2026-12-21)\n\n* @design-axioms/interaction 0.1.0-alpha.8 (minor)\n\n#### :rocket: Enhancement\n* `@design-axioms/interaction`\n  * [#18](https://github.com/design-axioms/axiomatic-interaction/pull/18) Audit keyboard reachability of overflowing scroll regions ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
+  "description": "## Release (2026-12-22)\n\n* @design-axioms/interaction 0.1.0-alpha.9 (patch)\n\n#### :bug: Bug Fix\n* `@design-axioms/interaction`\n  * [#20](https://github.com/design-axioms/axiomatic-interaction/pull/20) Check line-box fragments for multi-line inline target separation ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
 }
