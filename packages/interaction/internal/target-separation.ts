@@ -268,19 +268,25 @@ export function computeTargetSeparation(
         const bProse = isInlineTextConstrainedTarget(b.el);
         const bUndersized =
           !bProse && (b.rect.width < 24 || b.rect.height < 24);
-        if (wcag258CircleCollides(aEffective, bEffective, bUndersized)) {
-          const bRaw = getRawFragments(j);
+        const circleCircleCollides =
+          bUndersized &&
+          Math.hypot(
+            aEffective.cx - bEffective.cx,
+            aEffective.cy - bEffective.cy,
+          ) <
+            24 - 1e-6;
+        if (
+          circleCircleCollides ||
+          circleIntersectsRect(aEffective.cx, aEffective.cy, 12, bEffective)
+        ) {
+          const bRaw = circleCircleCollides ? [] : getRawFragments(j);
           const collides =
-            bRaw.length <= 1
-              ? true
-              : clipFragmentRects(
-                  bRaw,
-                  bClippers,
-                  aClippers,
-                  sameClipChain,
-                ).some((bf) =>
-                  wcag258CircleCollides(aEffective, bf, bUndersized),
-                );
+            circleCircleCollides ||
+            bRaw.length <= 1 ||
+            clipFragmentRects(bRaw, bClippers, aClippers, sameClipChain).some(
+              (bf) =>
+                circleIntersectsRect(aEffective.cx, aEffective.cy, 12, bf),
+            );
           if (collides) {
             collides24Circle = true;
             break;
