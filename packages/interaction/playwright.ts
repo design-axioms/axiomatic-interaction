@@ -580,16 +580,35 @@ export async function collectProbes(
               clickButtons: [],
             };
 
+            const triggerKey = (el: Element): string => {
+              if (el.id) return `#${el.id}`;
+              const parts: number[] = [];
+              let cur: Element | null = el;
+              while (cur && cur !== root && cur.parentElement) {
+                const parent: Element = cur.parentElement;
+                let idx = 0;
+                for (let i = 0; i < parent.children.length; i++) {
+                  if (parent.children[i] === cur) {
+                    idx = i;
+                    break;
+                  }
+                }
+                parts.push(idx);
+                cur = parent;
+              }
+              parts.reverse();
+              return `${api.describeElement(el)}@${parts.join("/")}`;
+            };
+
             if (preOpenOverlays.length > 0) {
-              const target =
-                preOpenOverlays[preOpenOverlays.length - 1] ?? null;
-              const key = target
-                ? `open:${api.describeElement(target)}`
-                : "open:overlay";
-              if (seenSet.has(key)) {
+              const unseenOpen = [...preOpenOverlays]
+                .reverse()
+                .find((el) => !seenSet.has(`open:${triggerKey(el)}`));
+              if (!unseenOpen) {
                 return { skippedSeen: true as const };
               }
-              win.__axmProbeRefs.targetOverlay = target;
+              const key = `open:${triggerKey(unseenOpen)}`;
+              win.__axmProbeRefs.targetOverlay = unseenOpen;
               return {
                 skippedSeen: false as const,
                 alreadyOpen: true,
@@ -623,25 +642,24 @@ export async function collectProbes(
               return true;
             };
             // Prioritize explicit overlay triggers (popovertarget / commandfor / aria-haspopup)
-            // ahead of generic disclosure toggles (aria-controls + aria-expanded="false").
+            // ahead of generic disclosure toggles (aria-controls + aria-expanded="false"),
+            // falling through to unseen disclosure triggers once all explicit triggers have been seen.
             const explicitCandidates = [
               ...root.querySelectorAll<HTMLButtonElement>(
                 explicitOverlaySelector,
               ),
             ].filter(isCandidateTrigger);
-            const candidates =
-              explicitCandidates.length > 0
-                ? explicitCandidates
-                : [
-                    ...root.querySelectorAll<HTMLButtonElement>(
-                      fallbackDisclosureSelector,
-                    ),
-                  ].filter(isCandidateTrigger);
-            const first = candidates.find(
-              (el) => !seenSet.has(api.describeElement(el)),
-            );
+            const fallbackCandidates = [
+              ...root.querySelectorAll<HTMLButtonElement>(
+                fallbackDisclosureSelector,
+              ),
+            ].filter(isCandidateTrigger);
+            const first =
+              explicitCandidates.find((el) => !seenSet.has(triggerKey(el))) ??
+              fallbackCandidates.find((el) => !seenSet.has(triggerKey(el)));
             if (!first) {
-              return candidates.length > 0
+              return explicitCandidates.length > 0 ||
+                fallbackCandidates.length > 0
                 ? { skippedSeen: true as const }
                 : null;
             }
@@ -649,7 +667,7 @@ export async function collectProbes(
             return {
               skippedSeen: false as const,
               alreadyOpen: false,
-              key: api.describeElement(first),
+              key: triggerKey(first),
               id: first.id || null,
               name: api.getAccessibleName(first),
             };
@@ -882,6 +900,18 @@ export async function collectProbes(
             }
           }
         } else {
+          if (!overlayPrep.alreadyOpen) {
+            await page.evaluate(() => {
+              const win = window as unknown as {
+                __axmProbeRefs?: { trigger: HTMLButtonElement | null };
+              };
+              const btn = win.__axmProbeRefs?.trigger;
+              if (btn && btn.getAttribute("aria-expanded") === "true") {
+                btn.click();
+              }
+            });
+            await waitFrames(page);
+          }
           overlayNote = `Clicked trigger "${overlayPrep.name || overlayPrep.id || "button"}", but no detectable overlay opened.`;
         }
       } catch (err) {
