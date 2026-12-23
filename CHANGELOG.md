@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-23)
+
+* @design-axioms/interaction 0.1.0-alpha.10 (minor)
+
+#### :rocket: Enhancement
+* `@design-axioms/interaction`
+  * [#22](https://github.com/design-axioms/axiomatic-interaction/pull/22) Extract composable collectProbes() for Layer 1b Playwright probing ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-22)
 
 * @design-axioms/interaction 0.1.0-alpha.9 (patch)

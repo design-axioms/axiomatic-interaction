@@ -1,18 +1,18 @@
 {
   "solution": {
     "@design-axioms/interaction": {
-      "impact": "patch",
-      "oldVersion": "0.1.0-alpha.8",
-      "newVersion": "0.1.0-alpha.9",
+      "impact": "minor",
+      "oldVersion": "0.1.0-alpha.9",
+      "newVersion": "0.1.0-alpha.10",
       "tagName": "alpha",
       "constraints": [
         {
-          "impact": "patch",
-          "reason": "Appears in changelog section :bug: Bug Fix"
+          "impact": "minor",
+          "reason": "Appears in changelog section :rocket: Enhancement"
         }
       ],
       "pkgJSONPath": "./packages/interaction/package.json"
     }
   },
-  "description": "## Release (2026-12-22)\n\n* @design-axioms/interaction 0.1.0-alpha.9 (patch)\n\n#### :bug: Bug Fix\n* `@design-axioms/interaction`\n  * [#20](https://github.com/design-axioms/axiomatic-interaction/pull/20) Check line-box fragments for multi-line inline target separation ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
+  "description": "## Release (2026-12-23)\n\n* @design-axioms/interaction 0.1.0-alpha.10 (minor)\n\n#### :rocket: Enhancement\n* `@design-axioms/interaction`\n  * [#22](https://github.com/design-axioms/axiomatic-interaction/pull/22) Extract composable collectProbes() for Layer 1b Playwright probing ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
 }
