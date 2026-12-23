@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { audit } from "../../packages/interaction/playwright.ts";
+import { audit, collectProbes } from "../../packages/interaction/playwright.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "../..");
@@ -1331,5 +1331,123 @@ test.describe("Playwright Harness audit(page, opts)", () => {
     expect(overlapReport.hardFailures.some((f) => f.type === "overlap")).toBe(
       true,
     );
+  });
+
+  test("collectProbes supports selective multi-viewport scheduling, seenOverlayTriggers deduplication, and reusing an already-loaded auditor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            button { min-width: 44px; min-height: 44px; }
+            .menu-btn:nth-of-type(2), #mobile-drawer-btn { display: none; }
+            @media (max-width: 500px) { .menu-btn:nth-of-type(2), #mobile-drawer-btn { display: inline-block; } }
+            #scroller { width: 180px; overflow-x: auto; white-space: nowrap; }
+          </style>
+        </head>
+        <body>
+          <button type="button" class="menu-btn" popovertarget="desktop-pop">Desktop Menu</button>
+          <button type="button" class="menu-btn" popovertarget="mobile-pop">Mobile Menu</button>
+          <button type="button" id="mobile-drawer-btn" aria-controls="mobile-drawer" aria-expanded="false"
+            onclick="document.getElementById('mobile-drawer').showModal()">Drawer</button>
+          <div id="desktop-pop" popover="auto" role="dialog" aria-label="Desktop">
+            <button type="button">Desktop item</button>
+          </div>
+          <div id="mobile-pop" popover="auto" role="dialog" aria-label="Mobile">
+            <button type="button">Mobile item</button>
+          </div>
+          <dialog id="mobile-drawer" aria-label="Navigation drawer">
+            <button type="button" autofocus>Drawer link</button>
+          </dialog>
+          <div id="scroller">
+            <span style="display:inline-block;width:480px">Wide overflowing content</span>
+          </div>
+        </body>
+      </html>
+    `);
+
+    // Pre-install __axmLoadedAuditor (mirroring @design-axioms/devtools reusing its bundled auditor)
+    // and attach a sentinel property to verify collectProbes does not re-inject auditor.iife.js.
+    await page.addScriptTag({ content: auditorIife });
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __axmAuditor: Record<string, unknown>;
+        __axmLoadedAuditor?: Record<string, unknown>;
+      };
+      win.__axmLoadedAuditor = { ...win.__axmAuditor, __sentinel: "reused" };
+    });
+
+    const seen = new Set<string>();
+    const desktop = await collectProbes(page, {
+      resize: true,
+      overlay: true,
+      scroll: true,
+      seenOverlayTriggers: seen,
+    });
+    expect(desktop.resizeChecked).toBe(true);
+    expect(desktop.overlayProbed).toBe(true);
+    expect(desktop.overlayTriggerKey).toBe("button.menu-btn@0");
+    expect(desktop.scrollRegionsProbed).toBe(1);
+    expect(desktop.observed.stateSurvivalVerified).toBe(true);
+    expect(desktop.observed.closeRequestVerified).toBe(true);
+    expect(desktop.observed.focusReturnVerified).toBe(true);
+    expect(
+      await page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __axmLoadedAuditor?: { __sentinel?: string };
+            }
+          ).__axmLoadedAuditor?.__sentinel,
+      ),
+    ).toBe("reused");
+
+    seen.add(desktop.overlayTriggerKey!);
+
+    // At 390px, an ID-less .menu-btn sharing the same class becomes visible:
+    // DOM-path identity distinguishes it from the seen desktop trigger and probes it.
+    await page.setViewportSize({ width: 390, height: 800 });
+    const mobileExplicit = await collectProbes(page, {
+      resize: false,
+      overlay: true,
+      scroll: true,
+      seenOverlayTriggers: seen,
+    });
+    expect(mobileExplicit.resizeChecked).toBe(false);
+    expect(mobileExplicit.observed.stateSurvivalVerified).toBeUndefined();
+    expect(mobileExplicit.overlayProbed).toBe(true);
+    expect(mobileExplicit.overlayTriggerKey).toBe("button.menu-btn@1");
+    expect(mobileExplicit.observed.closeRequestVerified).toBe(true);
+
+    seen.add(mobileExplicit.overlayTriggerKey!);
+
+    // Once all explicit triggers have been seen, collectProbes falls through to
+    // the unseen aria-controls drawer trigger instead of skipping it.
+    const mobileDrawer = await collectProbes(page, {
+      resize: false,
+      overlay: true,
+      scroll: false,
+      seenOverlayTriggers: seen,
+    });
+    expect(mobileDrawer.overlayProbed).toBe(true);
+    expect(mobileDrawer.overlayTriggerKey).toBe("#mobile-drawer-btn");
+    expect(mobileDrawer.observed.closeRequestVerified).toBe(true);
+
+    seen.add(mobileDrawer.overlayTriggerKey!);
+
+    // Once every visible trigger is seen, overlay probing skips cleanly.
+    const repeat = await collectProbes(page, {
+      resize: false,
+      overlay: true,
+      scroll: false,
+      seenOverlayTriggers: seen,
+    });
+    expect(repeat.overlayProbed).toBe(false);
+    expect(repeat.overlayTriggerKey).toBeUndefined();
+    expect(repeat.scrollRegionsProbed).toBe(0);
+    expect(repeat.overlayNote).toContain("already probed");
   });
 });

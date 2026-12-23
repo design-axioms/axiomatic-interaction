@@ -37,6 +37,38 @@ export interface PlaywrightPageLike {
   waitForTimeout?(timeout: number): Promise<void>;
 }
 
+export interface CollectProbesOptions {
+  /** CSS selector for the audited root element. Defaults to `"body"` (includes header, nav, main, footer). */
+  readonly root?: string;
+  /** Run viewport resize survival probe (default: `true`). */
+  readonly resize?: boolean;
+  /** Run overlay open -> explore-without-commit -> Escape CloseRequest -> focus return probe (default: `true`). */
+  readonly overlay?: boolean;
+  /** Run real `Tab` scroll-reachability probe on overflowing scroll regions (default: `true`). */
+  readonly scroll?: boolean;
+  /** Also click safe non-navigation toggle buttons to check for label-swapping invokes. Default: `false`. */
+  readonly probeClicks?: boolean;
+  /** Narrow viewport width used for `state-survives-resize` probing. Default: `360`. */
+  readonly narrowWidth?: number;
+  /**
+   * Overlay trigger keys already probed in an earlier viewport of a
+   * multi-viewport sweep. Matching triggers are skipped so callers probe
+   * newly visible responsive overlays without re-opening identical triggers
+   * at every width.
+   */
+  readonly seenOverlayTriggers?: readonly string[] | ReadonlySet<string>;
+}
+
+export interface CollectProbesResult {
+  readonly resizeChecked: boolean;
+  readonly overlayProbed: boolean;
+  readonly overlayNote: string;
+  readonly overlayTriggerKey?: string;
+  readonly scrollRegionsProbed: number;
+  readonly labelSwapButtonsChecked: number;
+  readonly observed: ObservedRuntimeEvidence;
+}
+
 export interface AuditOptions {
   /** CSS selector for the audited root element. Defaults to `"body"` (includes header, nav, main, footer). */
   readonly root?: string;
@@ -178,12 +210,23 @@ async function waitForViewportSettled(
 }
 
 async function ensureAuditorLoaded(page: PlaywrightPageLike): Promise<void> {
-  const alreadyLoaded = await page.evaluate(() =>
-    Boolean(
-      (window as unknown as { __axmLoadedAuditor?: BrowserAuditorGlobal })
-        .__axmLoadedAuditor,
-    ),
-  );
+  const alreadyLoaded = await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __axmLoadedAuditor?: Partial<BrowserAuditorGlobal>;
+      }
+    ).__axmLoadedAuditor;
+    return Boolean(
+      api &&
+      typeof api.recoverAuditSurface === "function" &&
+      typeof api.getAccessibleName === "function" &&
+      typeof api.isElementVisible === "function" &&
+      typeof api.describeElement === "function" &&
+      typeof api.getScrollProbeOrder === "function" &&
+      typeof api.auditSnapshot === "function" &&
+      typeof api.serializeAuditSnapshot === "function",
+    );
+  });
   if (alreadyLoaded) return;
 
   const iife = loadAuditorIife();
@@ -402,42 +445,35 @@ async function runSerializedSnapshot(
 }
 
 /**
- * Audit a rendered Playwright `Page` for web-native interaction semantics.
+ * Drive Layer 1b behavioral probes (viewport resize survival, overlay open /
+ * explore-without-commit / Escape CloseRequest / focus return, real `Tab`
+ * scroll-reachability, and opt-in label-swap button clicks) against a live
+ * Playwright `Page` and return pure `ObservedRuntimeEvidence` suitable for
+ * feeding into `auditSnapshot(root, observed)` or `@design-axioms/devtools`.
  *
- * By default (`probe: false`), runs strictly read-only Layer 1a checks on
- * `document.body` and returns serializable JSON (with behavioral rules reported
- * honestly as `"not-probed"`). Pass `{ probe: true }` to execute real
- * resize, overlay dismissal, exploration, focus-return, and scroll reachability probes.
+ * Reuses an already-loaded `window.__axmLoadedAuditor` when present (avoiding
+ * double IIFE injection when paired with `@design-axioms/devtools`), and
+ * restores focus, scroll offsets, and viewport dimensions after probing.
  */
-export async function audit(
+export async function collectProbes(
   page: PlaywrightPageLike,
-  options: AuditOptions = {},
-): Promise<AuditReport> {
+  options: CollectProbesOptions = {},
+): Promise<CollectProbesResult> {
   const rootSelector = options.root ?? "body";
+  const runResize = options.resize !== false;
+  const runOverlay = options.overlay !== false;
+  const runScroll = options.scroll !== false;
   const runClickProbes = options.probeClicks === true;
-  const runProbes = options.probe === true || runClickProbes;
   const narrowWidth = options.narrowWidth ?? 360;
+  const seenTriggers = options.seenOverlayTriggers
+    ? Array.from(options.seenOverlayTriggers)
+    : [];
 
   await ensureAuditorLoaded(page);
   await waitFrames(page);
 
-  const staticRun = await runSerializedSnapshot(page, rootSelector, {});
-  if (!runProbes) {
-    return {
-      url: staticRun.url,
-      title: staticRun.title,
-      rootSelector,
-      layer: "1a-static",
-      ...staticRun.snapshot,
-    };
-  }
+  let observed: ObservedRuntimeEvidence = {};
 
-  let observed: ObservedRuntimeEvidence = {
-    observerMutatedDom: staticRun.snapshot.domUnchanged === false,
-  };
-
-  // Probe 1: Viewport resize survival (tracks stops + selected/current/pressed/checked/:checked state)
-  const originalViewport = page.viewportSize() ?? { width: 1280, height: 900 };
   const captureState = async () =>
     page.evaluate((sel: string) => {
       const api = (
@@ -469,121 +505,182 @@ export async function audit(
       return { stops, stateItems };
     }, rootSelector);
 
-  const beforeResize = await captureState();
-  await page.setViewportSize({
-    width: narrowWidth,
-    height: originalViewport.height,
-  });
-  await waitForViewportSettled(page, narrowWidth);
-  const afterResize = await captureState();
-  await page.setViewportSize(originalViewport);
-  await waitForViewportSettled(page, originalViewport.width);
+  // Probe 1: Viewport resize survival (tracks stops + selected/current/pressed/checked/:checked state)
+  let resizeChecked = false;
+  if (runResize) {
+    resizeChecked = true;
+    const originalViewport = page.viewportSize() ?? {
+      width: 1280,
+      height: 900,
+    };
+    const beforeResize = await captureState();
+    await page.setViewportSize({
+      width: narrowWidth,
+      height: originalViewport.height,
+    });
+    await waitForViewportSettled(page, narrowWidth);
+    const afterResize = await captureState();
+    await page.setViewportSize(originalViewport);
+    await waitForViewportSettled(page, originalViewport.width);
 
-  if (beforeResize.stops > 0 && afterResize.stops === 0) {
-    observed = {
-      ...observed,
-      stateSurvivalFailed: `Narrowing viewport to ${narrowWidth}px eliminated all visible interactive controls.`,
-    };
-  } else if (
-    beforeResize.stateItems.length > 0 &&
-    JSON.stringify(beforeResize.stateItems) !==
-      JSON.stringify(afterResize.stateItems)
-  ) {
-    observed = {
-      ...observed,
-      stateSurvivalFailed: `Control state drifted across resize (${beforeResize.stateItems.join(", ")} -> ${afterResize.stateItems.join(", ") || "none"}).`,
-    };
-  } else {
-    observed = { ...observed, stateSurvivalVerified: true };
+    if (beforeResize.stops > 0 && afterResize.stops === 0) {
+      observed = {
+        ...observed,
+        stateSurvivalFailed: `Narrowing viewport to ${narrowWidth}px eliminated all visible interactive controls.`,
+      };
+    } else if (
+      beforeResize.stateItems.length > 0 &&
+      JSON.stringify(beforeResize.stateItems) !==
+        JSON.stringify(afterResize.stateItems)
+    ) {
+      observed = {
+        ...observed,
+        stateSurvivalFailed: `Control state drifted across resize (${beforeResize.stateItems.join(", ")} -> ${afterResize.stateItems.join(", ") || "none"}).`,
+      };
+    } else {
+      observed = { ...observed, stateSurvivalVerified: true };
+    }
   }
 
   // Probe 2: Overlay open -> explore-without-commit -> Escape CloseRequest -> focus return
   let overlayProbed = false;
-  let overlayNote = "No visible overlay trigger found to probe.";
+  let overlayNote = runOverlay
+    ? "No visible overlay trigger found to probe."
+    : "Overlay probe disabled.";
+  let overlayTriggerKey: string | undefined;
+  let scrollRegionsProbed = 0;
   let labelSwapButtonsChecked = 0;
 
   try {
-    const overlayPrep = await page.evaluate((sel: string) => {
-      const win = window as unknown as {
-        __axmLoadedAuditor: BrowserAuditorGlobal;
-        __axmProbeRefs?: {
-          trigger: HTMLButtonElement | null;
-          preOpenOverlays: HTMLElement[];
-          targetOverlay: HTMLElement | null;
-          clickButtons: HTMLButtonElement[];
-        };
-      };
-      const api = win.__axmLoadedAuditor;
-      const root = (sel ? document.querySelector(sel) : null) ?? document.body;
-      const preOpenOverlays = api
-        .recoverAuditSurface(root)
-        .overlays.filter((o) => o.open)
-        .map((o) => o.el);
+    const overlayPrep = runOverlay
+      ? await page.evaluate(
+          ({ sel, seen }: { sel: string; seen: readonly string[] }) => {
+            const win = window as unknown as {
+              __axmLoadedAuditor: BrowserAuditorGlobal;
+              __axmProbeRefs?: {
+                trigger: HTMLButtonElement | null;
+                preOpenOverlays: HTMLElement[];
+                targetOverlay: HTMLElement | null;
+                clickButtons: HTMLButtonElement[];
+              };
+            };
+            const api = win.__axmLoadedAuditor;
+            const seenSet = new Set(seen);
+            const root =
+              (sel ? document.querySelector(sel) : null) ?? document.body;
+            const preOpenOverlays = api
+              .recoverAuditSurface(root)
+              .overlays.filter((o) => o.open)
+              .map((o) => o.el);
 
-      win.__axmProbeRefs = {
-        trigger: null,
-        preOpenOverlays,
-        targetOverlay: null,
-        clickButtons: [],
-      };
+            win.__axmProbeRefs = {
+              trigger: null,
+              preOpenOverlays,
+              targetOverlay: null,
+              clickButtons: [],
+            };
 
-      if (preOpenOverlays.length > 0) {
-        win.__axmProbeRefs.targetOverlay =
-          preOpenOverlays[preOpenOverlays.length - 1] ?? null;
-        return {
-          alreadyOpen: true,
-          id: null as string | null,
-          name: "pre-open overlay",
-        };
-      }
+            const triggerKey = (el: Element): string => {
+              if (el.id) return `#${el.id}`;
+              const parts: number[] = [];
+              let cur: Element | null = el;
+              while (cur && cur !== root && cur.parentElement) {
+                const parent: Element = cur.parentElement;
+                let idx = 0;
+                for (let i = 0; i < parent.children.length; i++) {
+                  if (parent.children[i] === cur) {
+                    idx = i;
+                    break;
+                  }
+                }
+                parts.push(idx);
+                cur = parent;
+              }
+              parts.reverse();
+              return `${api.describeElement(el)}@${parts.join("/")}`;
+            };
 
-      const explicitOverlaySelector = [
-        "button[popovertarget]:not([disabled])",
-        "button[commandfor]:not([disabled])",
-        "button[aria-haspopup='dialog']:not([disabled])",
-        "button[aria-haspopup='menu']:not([disabled])",
-        "button[aria-haspopup='listbox']:not([disabled])",
-        "button[aria-haspopup='true']:not([disabled])",
-      ].join(",");
-      const fallbackDisclosureSelector =
-        "button[aria-controls][aria-expanded='false']:not([disabled])";
-      const isCandidateTrigger = (el: HTMLButtonElement): boolean => {
-        if (!api.isElementVisible(el) || el.disabled) return false;
-        if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
-          return false;
-        }
-        if (
-          el.closest("form") &&
-          el.getAttribute("type")?.toLowerCase() !== "button"
-        ) {
-          return false;
-        }
-        return true;
-      };
-      // Prioritize explicit overlay triggers (popovertarget / commandfor / aria-haspopup)
-      // ahead of generic disclosure toggles (aria-controls + aria-expanded="false").
-      const explicitCandidates = [
-        ...root.querySelectorAll<HTMLButtonElement>(explicitOverlaySelector),
-      ].filter(isCandidateTrigger);
-      const candidates =
-        explicitCandidates.length > 0
-          ? explicitCandidates
-          : [
+            if (preOpenOverlays.length > 0) {
+              const unseenOpen = [...preOpenOverlays]
+                .reverse()
+                .find((el) => !seenSet.has(`open:${triggerKey(el)}`));
+              if (!unseenOpen) {
+                return { skippedSeen: true as const };
+              }
+              const key = `open:${triggerKey(unseenOpen)}`;
+              win.__axmProbeRefs.targetOverlay = unseenOpen;
+              return {
+                skippedSeen: false as const,
+                alreadyOpen: true,
+                key,
+                id: null as string | null,
+                name: "pre-open overlay",
+              };
+            }
+
+            const explicitOverlaySelector = [
+              "button[popovertarget]:not([disabled])",
+              "button[commandfor]:not([disabled])",
+              "button[aria-haspopup='dialog']:not([disabled])",
+              "button[aria-haspopup='menu']:not([disabled])",
+              "button[aria-haspopup='listbox']:not([disabled])",
+              "button[aria-haspopup='true']:not([disabled])",
+            ].join(",");
+            const fallbackDisclosureSelector =
+              "button[aria-controls][aria-expanded='false']:not([disabled])";
+            const isCandidateTrigger = (el: HTMLButtonElement): boolean => {
+              if (!api.isElementVisible(el) || el.disabled) return false;
+              if (el.getAttribute("aria-haspopup")?.toLowerCase() === "false") {
+                return false;
+              }
+              if (
+                el.closest("form") &&
+                el.getAttribute("type")?.toLowerCase() !== "button"
+              ) {
+                return false;
+              }
+              return true;
+            };
+            // Prioritize explicit overlay triggers (popovertarget / commandfor / aria-haspopup)
+            // ahead of generic disclosure toggles (aria-controls + aria-expanded="false"),
+            // falling through to unseen disclosure triggers once all explicit triggers have been seen.
+            const explicitCandidates = [
+              ...root.querySelectorAll<HTMLButtonElement>(
+                explicitOverlaySelector,
+              ),
+            ].filter(isCandidateTrigger);
+            const fallbackCandidates = [
               ...root.querySelectorAll<HTMLButtonElement>(
                 fallbackDisclosureSelector,
               ),
             ].filter(isCandidateTrigger);
-      const first = candidates[0];
-      if (!first) return null;
-      win.__axmProbeRefs.trigger = first;
-      return {
-        alreadyOpen: false,
-        id: first.id || null,
-        name: api.getAccessibleName(first),
-      };
-    }, rootSelector);
+            const first =
+              explicitCandidates.find((el) => !seenSet.has(triggerKey(el))) ??
+              fallbackCandidates.find((el) => !seenSet.has(triggerKey(el)));
+            if (!first) {
+              return explicitCandidates.length > 0 ||
+                fallbackCandidates.length > 0
+                ? { skippedSeen: true as const }
+                : null;
+            }
+            win.__axmProbeRefs.trigger = first;
+            return {
+              skippedSeen: false as const,
+              alreadyOpen: false,
+              key: triggerKey(first),
+              id: first.id || null,
+              name: api.getAccessibleName(first),
+            };
+          },
+          { sel: rootSelector, seen: seenTriggers },
+        )
+      : null;
 
-    if (overlayPrep) {
+    if (overlayPrep?.skippedSeen) {
+      overlayNote =
+        "All visible overlay triggers were already probed in an earlier viewport.";
+    } else if (overlayPrep) {
+      overlayTriggerKey = overlayPrep.key;
       try {
         if (!overlayPrep.alreadyOpen) {
           // Focus the exact filtered trigger stored in __axmProbeRefs (never re-querying
@@ -803,6 +900,18 @@ export async function audit(
             }
           }
         } else {
+          if (!overlayPrep.alreadyOpen) {
+            await page.evaluate(() => {
+              const win = window as unknown as {
+                __axmProbeRefs?: { trigger: HTMLButtonElement | null };
+              };
+              const btn = win.__axmProbeRefs?.trigger;
+              if (btn && btn.getAttribute("aria-expanded") === "true") {
+                btn.click();
+              }
+            });
+            await waitFrames(page);
+          }
           overlayNote = `Clicked trigger "${overlayPrep.name || overlayPrep.id || "button"}", but no detectable overlay opened.`;
         }
       } catch (err) {
@@ -811,10 +920,14 @@ export async function audit(
     }
 
     // Probe 3: Verify scroll reachability using the engine's ordinary Tab path.
-    observed = {
-      ...observed,
-      scrollRegions: await probeScrollRegions(page, rootSelector),
-    };
+    if (runScroll) {
+      const scrollRegions = await probeScrollRegions(page, rootSelector);
+      scrollRegionsProbed = scrollRegions.length;
+      observed = {
+        ...observed,
+        scrollRegions,
+      };
+    }
 
     // Probe 4 (opt-in): Check safe non-form buttons (with or without IDs) for
     // binary label-swapping invokes without aria-pressed.
@@ -943,6 +1056,58 @@ export async function audit(
       .catch(() => {});
   }
 
+  return {
+    resizeChecked,
+    overlayProbed,
+    overlayNote,
+    ...(overlayTriggerKey ? { overlayTriggerKey } : {}),
+    scrollRegionsProbed,
+    labelSwapButtonsChecked,
+    observed,
+  };
+}
+
+/**
+ * Audit a rendered Playwright `Page` for web-native interaction semantics.
+ *
+ * By default (`probe: false`), runs strictly read-only Layer 1a checks on
+ * `document.body` and returns serializable JSON (with behavioral rules reported
+ * honestly as `"not-probed"`). Pass `{ probe: true }` to execute real
+ * resize, overlay dismissal, exploration, focus-return, and scroll reachability probes.
+ */
+export async function audit(
+  page: PlaywrightPageLike,
+  options: AuditOptions = {},
+): Promise<AuditReport> {
+  const rootSelector = options.root ?? "body";
+  const runClickProbes = options.probeClicks === true;
+  const runProbes = options.probe === true || runClickProbes;
+  const narrowWidth = options.narrowWidth ?? 360;
+
+  await ensureAuditorLoaded(page);
+  await waitFrames(page);
+
+  const staticRun = await runSerializedSnapshot(page, rootSelector, {});
+  if (!runProbes) {
+    return {
+      url: staticRun.url,
+      title: staticRun.title,
+      rootSelector,
+      layer: "1a-static",
+      ...staticRun.snapshot,
+    };
+  }
+
+  const probeResult = await collectProbes(page, {
+    root: rootSelector,
+    narrowWidth,
+    probeClicks: runClickProbes,
+  });
+  const observed: ObservedRuntimeEvidence = {
+    ...probeResult.observed,
+    observerMutatedDom: staticRun.snapshot.domUnchanged === false,
+  };
+
   const finalRun = await runSerializedSnapshot(page, rootSelector, observed);
   return {
     url: finalRun.url,
@@ -952,10 +1117,10 @@ export async function audit(
     ...finalRun.snapshot,
     probes: {
       enabled: true,
-      resizeChecked: true,
-      overlayProbed,
-      overlayNote,
-      labelSwapButtonsChecked,
+      resizeChecked: probeResult.resizeChecked,
+      overlayProbed: probeResult.overlayProbed,
+      overlayNote: probeResult.overlayNote,
+      labelSwapButtonsChecked: probeResult.labelSwapButtonsChecked,
       observed,
     },
   };

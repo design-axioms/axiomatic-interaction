@@ -37,6 +37,21 @@ Every rule reports:
 - `scope`: `"static"` or `"behavioral"` (behavioral rules always report `"not-probed"` unless `{ probe: true }` supplies observed evidence)
 - `status`: `"pass" | "warn" | "fail" | "not-probed"`
 
+## Composable Layer 1b Probe Collector (`collectProbes`)
+
+Harnesses that already orchestrate their own snapshots (such as `@design-axioms/devtools/playwright`) can drive Layer 1b probes directly via `collectProbes(page, options)` and pass `result.observed` into `auditSnapshot(root, observed)`:
+
+```ts
+import { collectProbes } from "@design-axioms/interaction";
+
+const { observed, overlayTriggerKey } = await collectProbes(page, {
+  resize: true,
+  overlay: true,
+  scroll: true,
+  seenOverlayTriggers,
+});
+```
+
 ## Browser-Side Snapshot API (`@design-axioms/interaction/auditor`)
 
 For custom harnesses or in-page diagnostics, import the read-only browser functions directly:
