@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { audit } from "../../packages/interaction/playwright.ts";
+import { audit, collectProbes } from "../../packages/interaction/playwright.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "../..");
@@ -1331,5 +1331,104 @@ test.describe("Playwright Harness audit(page, opts)", () => {
     expect(overlapReport.hardFailures.some((f) => f.type === "overlap")).toBe(
       true,
     );
+  });
+
+  test("collectProbes supports selective multi-viewport scheduling, seenOverlayTriggers deduplication, and reusing an already-loaded auditor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setContent(`
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            button { min-width: 44px; min-height: 44px; }
+            #mobile-trigger { display: none; }
+            @media (max-width: 500px) { #mobile-trigger { display: inline-block; } }
+            #scroller { width: 180px; overflow-x: auto; white-space: nowrap; }
+          </style>
+        </head>
+        <body>
+          <button type="button" id="desktop-trigger" popovertarget="desktop-pop">Desktop Menu</button>
+          <button type="button" id="mobile-trigger" popovertarget="mobile-pop">Mobile Menu</button>
+          <div id="desktop-pop" popover="auto" role="dialog" aria-label="Desktop">
+            <button type="button">Desktop item</button>
+          </div>
+          <div id="mobile-pop" popover="auto" role="dialog" aria-label="Mobile">
+            <button type="button">Mobile item</button>
+          </div>
+          <div id="scroller">
+            <span style="display:inline-block;width:480px">Wide overflowing content</span>
+          </div>
+        </body>
+      </html>
+    `);
+
+    // Pre-install __axmLoadedAuditor (mirroring @design-axioms/devtools reusing its bundled auditor)
+    // and attach a sentinel property to verify collectProbes does not re-inject auditor.iife.js.
+    await page.addScriptTag({ content: auditorIife });
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __axmAuditor: Record<string, unknown>;
+        __axmLoadedAuditor?: Record<string, unknown>;
+      };
+      win.__axmLoadedAuditor = { ...win.__axmAuditor, __sentinel: "reused" };
+    });
+
+    const seen = new Set<string>();
+    const desktop = await collectProbes(page, {
+      resize: true,
+      overlay: true,
+      scroll: true,
+      seenOverlayTriggers: seen,
+    });
+    expect(desktop.resizeChecked).toBe(true);
+    expect(desktop.overlayProbed).toBe(true);
+    expect(desktop.overlayTriggerKey).toBe("button#desktop-trigger");
+    expect(desktop.scrollRegionsProbed).toBe(1);
+    expect(desktop.observed.stateSurvivalVerified).toBe(true);
+    expect(desktop.observed.closeRequestVerified).toBe(true);
+    expect(desktop.observed.focusReturnVerified).toBe(true);
+    expect(
+      await page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __axmLoadedAuditor?: { __sentinel?: string };
+            }
+          ).__axmLoadedAuditor?.__sentinel,
+      ),
+    ).toBe("reused");
+
+    seen.add(desktop.overlayTriggerKey!);
+
+    // At 390px, #mobile-trigger becomes visible: collectProbes skips the seen
+    // desktop trigger, probes #mobile-trigger instead, and skips resize when resize: false.
+    await page.setViewportSize({ width: 390, height: 800 });
+    const mobile = await collectProbes(page, {
+      resize: false,
+      overlay: true,
+      scroll: true,
+      seenOverlayTriggers: seen,
+    });
+    expect(mobile.resizeChecked).toBe(false);
+    expect(mobile.observed.stateSurvivalVerified).toBeUndefined();
+    expect(mobile.overlayProbed).toBe(true);
+    expect(mobile.overlayTriggerKey).toBe("button#mobile-trigger");
+    expect(mobile.observed.closeRequestVerified).toBe(true);
+
+    seen.add(mobile.overlayTriggerKey!);
+
+    // A third pass with all visible triggers already seen skips overlay probing cleanly.
+    const repeat = await collectProbes(page, {
+      resize: false,
+      overlay: true,
+      scroll: false,
+      seenOverlayTriggers: seen,
+    });
+    expect(repeat.overlayProbed).toBe(false);
+    expect(repeat.overlayTriggerKey).toBeUndefined();
+    expect(repeat.scrollRegionsProbed).toBe(0);
+    expect(repeat.overlayNote).toContain("already probed");
   });
 });
