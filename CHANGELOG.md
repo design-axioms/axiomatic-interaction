@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-25)
+
+* @design-axioms/interaction 0.1.0-beta.0 (minor)
+
+#### :rocket: Enhancement
+* `@design-axioms/interaction`
+  * [#24](https://github.com/design-axioms/axiomatic-interaction/pull/24) chore: switch release channel to beta (0.1.0-beta.0) ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-23)
 
 * @design-axioms/interaction 0.1.0-alpha.10 (minor)
