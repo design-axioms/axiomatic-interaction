@@ -76,7 +76,7 @@ jobs:
           const out = process.env.GITHUB_OUTPUT;
           if (out) {
             const body = [
-              `Merging this pull request releases \`@design-axioms/interaction\` ${entry.newVersion} under the npm dist-tag \`alpha\`.`,
+              `Merging this pull request releases \`@design-axioms/interaction\` ${entry.newVersion} under the npm dist-tag \`${entry.tagName ?? "beta"}\`.`,
               "",
               "The Publish workflow will run CI on the merged commit and publish via npm OIDC Trusted Publishing.",
               "",
