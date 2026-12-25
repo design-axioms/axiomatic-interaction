@@ -1,6 +1,6 @@
 {
   "name": "@design-axioms/interaction",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-beta.0",
   "description": "Dev-time Playwright and browser auditor for web-native interaction semantics, plus copyable HTML/CSS patterns.",
   "keywords": [
     "axiomatic",
