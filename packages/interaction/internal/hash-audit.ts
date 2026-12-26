@@ -87,7 +87,10 @@ function findScrollContainer(
     const s = view.getComputedStyle(cur);
     const oy = s.overflowY || s.overflow;
     if (
-      (oy === "auto" || oy === "scroll" || oy === "overlay") &&
+      (oy === "auto" ||
+        oy === "scroll" ||
+        oy === "overlay" ||
+        oy === "hidden") &&
       cur.scrollHeight > cur.clientHeight + 1
     ) {
       return cur;
@@ -108,29 +111,65 @@ function collectTopStickyOrFixedHeaders(
   doc: Document,
   view: Window,
 ): StickyHeaderInfo[] {
-  const headers: StickyHeaderInfo[] = [];
+  interface CandidateBar {
+    readonly topRelative: number;
+    readonly bottomRelative: number;
+    readonly bottomViewport: number;
+    readonly scrollport: Element;
+    readonly isFixed: boolean;
+  }
+  const byScrollport = new Map<Element, CandidateBar[]>();
+
   for (const el of doc.querySelectorAll("header, nav, [role='banner']")) {
     if (!isElementVisible(el)) continue;
     const style = view.getComputedStyle(el);
     if (style.position === "fixed" || style.position === "sticky") {
       const r = el.getBoundingClientRect();
+      if (r.height < 24) continue;
       const isFixed = style.position === "fixed";
       const scrollport = isFixed
         ? doc.documentElement
         : findScrollContainer(el, doc, view);
-      const topRelative = isFixed
-        ? r.top
-        : scrollport === doc.documentElement
-          ? r.top
-          : r.top - scrollport.getBoundingClientRect().top;
-      if (topRelative <= 4 && r.height >= 24) {
-        headers.push({
-          height: r.height,
-          bottom: r.bottom,
-          scrollport,
-          isFixed,
-        });
+      const scrollportTop =
+        isFixed || scrollport === doc.documentElement
+          ? 0
+          : scrollport.getBoundingClientRect().top;
+      const topRelative = r.top - scrollportTop;
+      let list = byScrollport.get(scrollport);
+      if (!list) {
+        list = [];
+        byScrollport.set(scrollport, list);
       }
+      list.push({
+        topRelative,
+        bottomRelative: topRelative + r.height,
+        bottomViewport: r.bottom,
+        scrollport,
+        isFixed,
+      });
+    }
+  }
+
+  const headers: StickyHeaderInfo[] = [];
+  for (const [scrollport, bars] of byScrollport) {
+    bars.sort((a, b) => a.topRelative - b.topRelative);
+    let extent = 0;
+    let maxBottomViewport = 0;
+    let anyFixed = false;
+    for (const bar of bars) {
+      if (bar.topRelative <= extent + 4 && bar.bottomRelative > extent) {
+        extent = bar.bottomRelative;
+        maxBottomViewport = Math.max(maxBottomViewport, bar.bottomViewport);
+        if (bar.isFixed) anyFixed = true;
+      }
+    }
+    if (extent >= 24) {
+      headers.push({
+        height: extent,
+        bottom: maxBottomViewport,
+        scrollport,
+        isFixed: anyFixed,
+      });
     }
   }
   return headers;
