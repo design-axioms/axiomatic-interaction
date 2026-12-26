@@ -1,5 +1,16 @@
 # Changelog
 
+## Release (2026-12-26)
+
+* @design-axioms/interaction 0.1.0-beta.1 (patch)
+
+#### :bug: Bug Fix
+* `@design-axioms/interaction`
+  * [#26](https://github.com/design-axioms/axiomatic-interaction/pull/26) fix(interaction): keep default warnings actionable, honor root scroll-padding, and flip README to @beta ([@wycats](https://github.com/wycats))
+
+#### Committers: 1
+- Yehuda Katz ([@wycats](https://github.com/wycats))
+
 ## Release (2026-12-25)
 
 * @design-axioms/interaction 0.1.0-beta.0 (minor)
