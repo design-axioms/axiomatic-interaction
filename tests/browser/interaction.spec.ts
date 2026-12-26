@@ -1108,9 +1108,11 @@ test.describe("Playwright Harness audit(page, opts)", () => {
             <div id=":r0:" onclick="void 0" style="width:44px;height:44px">React ID</div>
             <a id="primary-cta" class="cta" href="#top">Get Started</a>
             <div class="row">
+              <span>Row 1</span>
               <div id="row-1" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 1</button></div>
             </div>
             <div class="row">
+              <span>Row 2</span>
               <div id="row-2" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 2</button></div>
             </div>
           </main>
@@ -1138,9 +1140,21 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       "div#row-1",
       "div#row-2",
     ]);
+
+    // Hovering over the first row before auditing must still detect hover-only-reveal.
+    await page.locator(".row").first().hover();
+    const hoveredReport = await audit(page);
+    const hoveredFindings = hoveredReport.findings.filter(
+      (f) =>
+        f.rule === "pointer-drag-parity" && f.subrule === "hover-only-reveal",
+    );
+    expect(hoveredFindings.map((f) => f.selector)).toEqual([
+      "div#row-1",
+      "div#row-2",
+    ]);
   });
 
-  test("honors root html { scroll-padding-block-start } for sticky-header hash clearance", async ({
+  test("honors scroll-padding-block-start on the matching scrollport only", async ({
     page,
   }) => {
     await page.setContent(`
@@ -1150,26 +1164,36 @@ test.describe("Playwright Harness audit(page, opts)", () => {
           <style>
             body { margin: 0; }
             header { position: sticky; top: 0; height: 56px; }
-            #sec:target { outline: 2px solid currentColor; }
+            #sec:target, #inner-sec:target { outline: 2px solid currentColor; }
+            .pane { height: 240px; overflow-y: auto; }
+            .pane-head { position: sticky; top: 0; height: 48px; }
           </style>
         </head>
         <body>
-          <header><a href="#sec">Jump to section</a></header>
+          <header><a href="#sec">Jump to section</a> <a href="#inner-sec">Jump inside pane</a></header>
           <main style="height: 2000px">
             <h2 id="sec" tabindex="-1">Section</h2>
+            <div class="pane">
+              <header class="pane-head">Pane bar</header>
+              <div style="height: 600px">
+                <h3 id="inner-sec" tabindex="-1">Inner section</h3>
+              </div>
+            </div>
           </main>
         </body>
       </html>
     `);
     const report = await audit(page);
-    expect(report.hashAudit.missingScrollMargin).toEqual([]);
+    expect(report.hashAudit.missingScrollMargin).toEqual(["inner-sec"]);
     expect(
-      report.findings.filter(
-        (f) =>
-          f.rule === "hash-target-visible" &&
-          f.subrule === "missing-scroll-margin",
-      ),
-    ).toEqual([]);
+      report.findings
+        .filter(
+          (f) =>
+            f.rule === "hash-target-visible" &&
+            f.subrule === "missing-scroll-margin",
+        )
+        .map((f) => f.selector),
+    ).toEqual(["h3#inner-sec"]);
   });
 
   test("keeps coarse-input advisories silent by default and enforces 44px on coarse pointer when includeAdvisories is opted in", async ({
