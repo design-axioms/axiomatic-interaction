@@ -77,18 +77,143 @@ function declaresVisibleIndicator(style: CSSStyleDeclaration): boolean {
   return false;
 }
 
-function hasTopStickyOrFixedHeader(doc: Document): boolean {
-  const view = doc.defaultView;
-  if (!view) return false;
+function findScrollContainer(
+  el: Element,
+  doc: Document,
+  view: Window,
+): Element {
+  let cur = el.parentElement;
+  while (cur && cur !== doc.documentElement && cur !== doc.body) {
+    const s = view.getComputedStyle(cur);
+    const oy = s.overflowY || s.overflow;
+    if (
+      (oy === "auto" ||
+        oy === "scroll" ||
+        oy === "overlay" ||
+        oy === "hidden") &&
+      cur.scrollHeight > cur.clientHeight + 1
+    ) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return doc.documentElement;
+}
+
+interface StickyHeaderInfo {
+  readonly height: number;
+  readonly bottom: number;
+  readonly scrollport: Element;
+  readonly isFixed: boolean;
+}
+
+function collectTopStickyOrFixedHeaders(
+  doc: Document,
+  view: Window,
+): StickyHeaderInfo[] {
+  interface CandidateBar {
+    readonly topRelative: number;
+    readonly bottomRelative: number;
+    readonly bottomViewport: number;
+    readonly scrollport: Element;
+    readonly isFixed: boolean;
+  }
+  const byScrollport = new Map<Element, CandidateBar[]>();
+
   for (const el of doc.querySelectorAll("header, nav, [role='banner']")) {
     if (!isElementVisible(el)) continue;
     const style = view.getComputedStyle(el);
     if (style.position === "fixed" || style.position === "sticky") {
       const r = el.getBoundingClientRect();
-      if (r.top <= 4 && r.height >= 24) return true;
+      if (r.height < 24) continue;
+      const isFixed = style.position === "fixed";
+      const scrollport = isFixed
+        ? doc.documentElement
+        : findScrollContainer(el, doc, view);
+      const scrollportTop =
+        isFixed || scrollport === doc.documentElement
+          ? 0
+          : scrollport.getBoundingClientRect().top;
+      const topRelative = r.top - scrollportTop;
+      let list = byScrollport.get(scrollport);
+      if (!list) {
+        list = [];
+        byScrollport.set(scrollport, list);
+      }
+      list.push({
+        topRelative,
+        bottomRelative: topRelative + r.height,
+        bottomViewport: r.bottom,
+        scrollport,
+        isFixed,
+      });
     }
   }
-  return false;
+
+  const headers: StickyHeaderInfo[] = [];
+  for (const [scrollport, bars] of byScrollport) {
+    bars.sort((a, b) => a.topRelative - b.topRelative);
+    let extent = 0;
+    let maxBottomViewport = 0;
+    let anyFixed = false;
+    for (const bar of bars) {
+      if (bar.topRelative <= extent + 4 && bar.bottomRelative > extent) {
+        extent = bar.bottomRelative;
+        maxBottomViewport = Math.max(maxBottomViewport, bar.bottomViewport);
+        if (bar.isFixed) anyFixed = true;
+      }
+    }
+    if (extent >= 24) {
+      headers.push({
+        height: extent,
+        bottom: maxBottomViewport,
+        scrollport,
+        isFixed: anyFixed,
+      });
+    }
+  }
+  return headers;
+}
+
+function resolveScrollPaddingLength(
+  raw: string,
+  scrollport: Element,
+  doc: Document,
+  view: Window,
+): number {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "auto") return 0;
+  const num = Number.parseFloat(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  if (trimmed.endsWith("%")) {
+    const base =
+      scrollport === doc.documentElement
+        ? view.innerHeight
+        : scrollport.clientHeight;
+    return (num / 100) * base;
+  }
+  return num;
+}
+
+function readScrollPaddingStart(
+  scrollport: Element,
+  doc: Document,
+  view: Window,
+): number {
+  const style = view.getComputedStyle(scrollport);
+  const blockStart = resolveScrollPaddingLength(
+    style.scrollPaddingBlockStart || "",
+    scrollport,
+    doc,
+    view,
+  );
+  if (blockStart > 0) return blockStart;
+  return resolveScrollPaddingLength(
+    style.scrollPaddingTop || "",
+    scrollport,
+    doc,
+    view,
+  );
 }
 
 /**
@@ -127,7 +252,7 @@ export function computeHashDestinationAudit(
     }
   }
   const unverifiedDueToCors = blockedSheets > 0;
-  const stickyHeader = hasTopStickyOrFixedHeader(doc);
+  const stickyHeaders = view ? collectTopStickyOrFixedHeaders(doc, view) : [];
 
   const inspectArrivalRules = (
     target: HTMLElement,
@@ -235,12 +360,52 @@ export function computeHashDestinationAudit(
       continue;
     }
 
-    if (stickyHeader && view) {
+    if (stickyHeaders.length > 0 && view) {
+      const targetScrollport = findScrollContainer(target, doc, view);
       const scrollMargin = Number.parseFloat(
         view.getComputedStyle(target).scrollMarginBlockStart || "0",
       );
-      if (!Number.isFinite(scrollMargin) || scrollMargin <= 0) {
-        missingScrollMargin.push(id);
+      const hasTargetMargin = Number.isFinite(scrollMargin) && scrollMargin > 0;
+      if (!hasTargetMargin) {
+        const scrollportPadding = readScrollPaddingStart(
+          targetScrollport,
+          doc,
+          view,
+        );
+        const scrollportTop = targetScrollport.getBoundingClientRect().top;
+        let uncovered = false;
+        for (const h of stickyHeaders) {
+          if (h.scrollport === targetScrollport) {
+            if (scrollportPadding < h.height - 1) {
+              uncovered = true;
+              break;
+            }
+          } else if (
+            h.isFixed ||
+            (h.scrollport !== targetScrollport &&
+              h.scrollport.contains(targetScrollport))
+          ) {
+            // An ancestor fixed/sticky header can obscure targets inside a nested
+            // scrollport either when the ancestor scrollport brings the pane under
+            // the header or when the pane already starts beneath the header.
+            const ancestorPadding = readScrollPaddingStart(
+              h.scrollport,
+              doc,
+              view,
+            );
+            const ancestorUncovered = ancestorPadding < h.height - 1;
+            const overlapPx = h.bottom - Math.max(0, scrollportTop);
+            const paneOverlapUncovered =
+              overlapPx > 1 && scrollportPadding < overlapPx - 1;
+            if (ancestorUncovered || paneOverlapUncovered) {
+              uncovered = true;
+              break;
+            }
+          }
+        }
+        if (uncovered) {
+          missingScrollMargin.push(id);
+        }
       }
     }
 

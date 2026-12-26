@@ -78,6 +78,11 @@ export interface AuditOptions {
   readonly probeClicks?: boolean;
   /** Narrow viewport width used for `state-survives-resize` probing. Default: `360`. */
   readonly narrowWidth?: number;
+  /**
+   * Include non-normative coarse-input ergonomic advisories (`< 28px` / `56px`
+   * center spacing) in `target-size-minimum`. Defaults to `false`.
+   */
+  readonly includeAdvisories?: boolean;
 }
 
 export interface AuditProbeSummary {
@@ -422,25 +427,36 @@ async function runSerializedSnapshot(
   page: PlaywrightPageLike,
   rootSelector: string,
   observed: ObservedRuntimeEvidence,
+  includeAdvisories: boolean,
 ): Promise<{
   readonly url: string;
   readonly title: string;
   readonly snapshot: SerializedAuditSnapshot;
 }> {
   return page.evaluate(
-    ({ sel, obs }: { sel: string; obs: ObservedRuntimeEvidence }) => {
+    ({
+      sel,
+      obs,
+      advisories,
+    }: {
+      sel: string;
+      obs: ObservedRuntimeEvidence;
+      advisories: boolean;
+    }) => {
       const api = (
         window as unknown as { __axmLoadedAuditor: BrowserAuditorGlobal }
       ).__axmLoadedAuditor;
       const root = (sel ? document.querySelector(sel) : null) ?? document.body;
-      const raw = api.auditSnapshot(root, obs);
+      const raw = api.auditSnapshot(root, obs, {
+        includeAdvisories: advisories,
+      });
       return {
         url: location.href,
         title: document.title,
         snapshot: api.serializeAuditSnapshot(raw),
       };
     },
-    { sel: rootSelector, obs: observed },
+    { sel: rootSelector, obs: observed, advisories: includeAdvisories },
   );
 }
 
@@ -1083,11 +1099,17 @@ export async function audit(
   const runClickProbes = options.probeClicks === true;
   const runProbes = options.probe === true || runClickProbes;
   const narrowWidth = options.narrowWidth ?? 360;
+  const includeAdvisories = options.includeAdvisories === true;
 
   await ensureAuditorLoaded(page);
   await waitFrames(page);
 
-  const staticRun = await runSerializedSnapshot(page, rootSelector, {});
+  const staticRun = await runSerializedSnapshot(
+    page,
+    rootSelector,
+    {},
+    includeAdvisories,
+  );
   if (!runProbes) {
     return {
       url: staticRun.url,
@@ -1108,7 +1130,12 @@ export async function audit(
     observerMutatedDom: staticRun.snapshot.domUnchanged === false,
   };
 
-  const finalRun = await runSerializedSnapshot(page, rootSelector, observed);
+  const finalRun = await runSerializedSnapshot(
+    page,
+    rootSelector,
+    observed,
+    includeAdvisories,
+  );
   return {
     url: finalRun.url,
     title: finalRun.title,

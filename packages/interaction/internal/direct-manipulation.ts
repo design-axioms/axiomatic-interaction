@@ -258,21 +258,36 @@ export function scanDirectManipulationAndHover(
   // 5. Readable stylesheet scan (including adoptedStyleSheets) for :hover-only interactive reveals
   const hoverRevealBases = new Set<string>();
   const focusRevealSelectors: string[] = [];
+  const hiddenAtRestSelectors = new Set<string>();
   const collectRules = (ruleList: CSSRuleList) => {
     for (const rule of ruleList) {
       if (rule instanceof CSSStyleRule) {
         const sel = rule.selectorText;
         const st = rule.style;
+        const parts = sel
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const hidesContent =
+          st.display === "none" ||
+          st.visibility === "hidden" ||
+          st.visibility === "collapse" ||
+          (st.opacity !== "" && Number(st.opacity) < 0.05);
+        if (hidesContent) {
+          for (const p of parts) {
+            if (!p.includes(":hover")) {
+              hiddenAtRestSelectors.add(p);
+            }
+          }
+        }
+
         const showsContent =
           (st.display && st.display !== "none") ||
           st.visibility === "visible" ||
           (st.opacity !== "" && Number(st.opacity) > 0);
         if (!showsContent) continue;
 
-        const parts = sel
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
         const allHover =
           parts.length > 0 &&
           parts.every((p) => p.includes(":hover") && !/:focus/.test(p));
@@ -281,10 +296,52 @@ export function scanDirectManipulationAndHover(
         } else if (parts.some((p) => /:focus/.test(p))) {
           focusRevealSelectors.push(...parts);
         }
+      } else if (
+        typeof CSSMediaRule !== "undefined" &&
+        rule instanceof CSSMediaRule
+      ) {
+        if (view && typeof view.matchMedia === "function") {
+          try {
+            if (!view.matchMedia(rule.conditionText).matches) continue;
+          } catch {
+            // Continue if conditionText isn't evaluable
+          }
+        }
+        collectRules(rule.cssRules);
       } else if ("cssRules" in rule && rule.cssRules) {
         collectRules(rule.cssRules as CSSRuleList);
       }
     }
+  };
+  const isHiddenAtRest = (el: Element, hoverSel: string): boolean => {
+    if (el.hasAttribute("hidden")) return true;
+    for (const hiddenSel of hiddenAtRestSelectors) {
+      try {
+        if (el.matches(hiddenSel)) return true;
+      } catch {
+        // Ignore selectors unsupported by matches()
+      }
+    }
+    if (!view) return false;
+    // If the hover rule is not currently active on this element, computed style
+    // also reflects any inline/UA resting hidden state.
+    let hoverActive = false;
+    try {
+      hoverActive = el.matches(hoverSel);
+    } catch {
+      hoverActive = false;
+    }
+    if (hoverActive) return false;
+    const s = view.getComputedStyle(el);
+    if (
+      s.display === "none" ||
+      s.visibility === "hidden" ||
+      s.visibility === "collapse"
+    ) {
+      return true;
+    }
+    const opacity = Number.parseFloat(s.opacity || "1");
+    return Number.isFinite(opacity) && opacity < 0.05;
   };
   try {
     for (const sheet of getAllStyleSheets(stageEl)) {
@@ -306,11 +363,12 @@ export function scanDirectManipulationAndHover(
         const matches = [...stageEl.querySelectorAll(stripped)];
         const revealingMatches = matches.filter(
           (m) =>
-            m.matches(INTERACTIVE_SELECTOR) ||
-            Boolean(m.querySelector(INTERACTIVE_SELECTOR)),
+            isHiddenAtRest(m, hoverSel) &&
+            (m.matches(INTERACTIVE_SELECTOR) ||
+              Boolean(m.querySelector(INTERACTIVE_SELECTOR))),
         );
         if (revealingMatches.length > 0) {
-          const detail = `CSS rule "${hoverSel}" reveals interactive control(s) on :hover without companion :focus/:focus-within`;
+          const detail = `CSS rule "${hoverSel}" reveals hidden interactive control(s) on :hover without companion :focus/:focus-within. Add :focus-within (or keep the action visible) so keyboard and touch users can reach it.`;
           hoverOnlyWarnings.push(detail);
           for (const revealingMatch of revealingMatches) {
             warningItems.push({

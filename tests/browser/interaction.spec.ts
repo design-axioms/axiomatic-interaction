@@ -1089,7 +1089,7 @@ test.describe("Playwright Harness audit(page, opts)", () => {
     });
   });
 
-  test("describeElement escapes special ID/class tokens and hover-only reveal emits a finding for every offending element", async ({
+  test("describeElement escapes special ID/class tokens, ignores :hover visual tints on visible controls, and emits hover-only-reveal for hidden controls", async ({
     page,
   }) => {
     await page.setContent(`
@@ -1099,15 +1099,20 @@ test.describe("Playwright Harness audit(page, opts)", () => {
           <style>
             .row-actions { display: none; }
             .row:hover .row-actions { display: block; }
+            .cta { display: inline-flex; min-width: 44px; min-height: 44px; opacity: 1; }
+            .cta:hover { opacity: 0.88; }
           </style>
         </head>
         <body>
           <main>
             <div id=":r0:" onclick="void 0" style="width:44px;height:44px">React ID</div>
+            <a id="primary-cta" class="cta" href="#top">Get Started</a>
             <div class="row">
+              <span>Row 1</span>
               <div id="row-1" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 1</button></div>
             </div>
             <div class="row">
+              <span>Row 2</span>
               <div id="row-2" class="row-actions"><button type="button" style="min-width:44px;min-height:44px">Edit 2</button></div>
             </div>
           </main>
@@ -1135,9 +1140,63 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       "div#row-1",
       "div#row-2",
     ]);
+
+    // Hovering over the first row before auditing must still detect hover-only-reveal.
+    await page.locator(".row").first().hover();
+    const hoveredReport = await audit(page);
+    const hoveredFindings = hoveredReport.findings.filter(
+      (f) =>
+        f.rule === "pointer-drag-parity" && f.subrule === "hover-only-reveal",
+    );
+    expect(hoveredFindings.map((f) => f.selector)).toEqual([
+      "div#row-1",
+      "div#row-2",
+    ]);
   });
 
-  test("exempts 24px full-width stacked rows on fine pointer while enforcing 44px on coarse pointer", async ({
+  test("honors scroll-padding-block-start on the matching scrollport only", async ({
+    page,
+  }) => {
+    await page.setContent(`
+      <!doctype html>
+      <html style="scroll-padding-block-start: 64px;">
+        <head>
+          <style>
+            body { margin: 0; }
+            header { position: sticky; top: 0; height: 56px; }
+            #sec:target, #inner-sec:target { outline: 2px solid currentColor; }
+            .pane { height: 240px; overflow-y: auto; }
+            .pane-head { position: sticky; top: 0; height: 48px; }
+          </style>
+        </head>
+        <body>
+          <header><a href="#sec">Jump to section</a> <a href="#inner-sec">Jump inside pane</a></header>
+          <main style="height: 2000px">
+            <h2 id="sec" tabindex="-1">Section</h2>
+            <div class="pane">
+              <header class="pane-head">Pane bar</header>
+              <div style="height: 600px">
+                <h3 id="inner-sec" tabindex="-1">Inner section</h3>
+              </div>
+            </div>
+          </main>
+        </body>
+      </html>
+    `);
+    const report = await audit(page);
+    expect(report.hashAudit.missingScrollMargin).toEqual(["inner-sec"]);
+    expect(
+      report.findings
+        .filter(
+          (f) =>
+            f.rule === "hash-target-visible" &&
+            f.subrule === "missing-scroll-margin",
+        )
+        .map((f) => f.selector),
+    ).toEqual(["h3#inner-sec"]);
+  });
+
+  test("keeps coarse-input advisories silent by default and enforces 44px on coarse pointer when includeAdvisories is opted in", async ({
     browser,
     page,
   }) => {
@@ -1162,13 +1221,12 @@ test.describe("Playwright Harness audit(page, opts)", () => {
       </html>
     `;
 
-    // 1. Fine-pointer desktop: 24px full-width rows produce zero failures and zero coarseWarnings.
+    // 1. Default audit stays silent on WCAG-2.5.8-compliant 24px rows and 24x24 icon buttons.
     await page.setContent(denseMarkup(false));
     const fineReport = await audit(page);
     expect(fineReport.hardFailures).toEqual([]);
     expect(fineReport.coarseWarnings).toEqual([]);
 
-    // Square 24x24 icon button still produces a compact-comfort small-target warning on fine pointer.
     await page.setContent(`
       <!doctype html>
       <html>
@@ -1177,13 +1235,17 @@ test.describe("Playwright Harness audit(page, opts)", () => {
         </body>
       </html>
     `);
-    const iconReport = await audit(page);
-    expect(iconReport.hardFailures).toEqual([]);
+    const defaultIconReport = await audit(page);
+    expect(defaultIconReport.hardFailures).toEqual([]);
+    expect(defaultIconReport.coarseWarnings).toEqual([]);
+
+    // Opting in with includeAdvisories: true still surfaces the compact-comfort advisory on a 24x24 icon button.
+    const advisoryIconReport = await audit(page, { includeAdvisories: true });
     expect(
-      iconReport.coarseWarnings.some((w) => w.type === "small-target"),
+      advisoryIconReport.coarseWarnings.some((w) => w.type === "small-target"),
     ).toBe(true);
 
-    // 2. Coarse-pointer touch: unexpanded 24px rows warn, while @media (pointer: coarse) 44px rows pass.
+    // 2. Coarse-pointer touch with includeAdvisories: true warns on unexpanded 24px rows and passes at 44px.
     const coarseContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
@@ -1204,7 +1266,7 @@ test.describe("Playwright Harness audit(page, opts)", () => {
               : orig(q)) as typeof window.matchMedia;
         });
       }
-      const unexpanded = await audit(coarsePage);
+      const unexpanded = await audit(coarsePage, { includeAdvisories: true });
       expect(
         unexpanded.coarseWarnings.some((w) => w.type === "crowded-pair"),
       ).toBe(true);
@@ -1214,7 +1276,7 @@ test.describe("Playwright Harness audit(page, opts)", () => {
 
       if (coarseMatches) {
         await coarsePage.setContent(denseMarkup(true));
-        const expanded = await audit(coarsePage);
+        const expanded = await audit(coarsePage, { includeAdvisories: true });
         expect(expanded.hardFailures).toEqual([]);
         expect(expanded.coarseWarnings).toEqual([]);
       }
