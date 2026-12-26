@@ -1,18 +1,18 @@
 {
   "solution": {
     "@design-axioms/interaction": {
-      "impact": "minor",
-      "oldVersion": "0.1.0-alpha.10",
-      "newVersion": "0.1.0-beta.0",
+      "impact": "patch",
+      "oldVersion": "0.1.0-beta.0",
+      "newVersion": "0.1.0-beta.1",
       "tagName": "beta",
       "constraints": [
         {
-          "impact": "minor",
-          "reason": "Appears in changelog section :rocket: Enhancement"
+          "impact": "patch",
+          "reason": "Appears in changelog section :bug: Bug Fix"
         }
       ],
       "pkgJSONPath": "./packages/interaction/package.json"
     }
   },
-  "description": "## Release (2026-12-25)\n\n* @design-axioms/interaction 0.1.0-beta.0 (minor)\n\n#### :rocket: Enhancement\n* `@design-axioms/interaction`\n  * [#24](https://github.com/design-axioms/axiomatic-interaction/pull/24) chore: switch release channel to beta (0.1.0-beta.0) ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
+  "description": "## Release (2026-12-26)\n\n* @design-axioms/interaction 0.1.0-beta.1 (patch)\n\n#### :bug: Bug Fix\n* `@design-axioms/interaction`\n  * [#26](https://github.com/design-axioms/axiomatic-interaction/pull/26) fix(interaction): keep default warnings actionable, honor root scroll-padding, and flip README to @beta ([@wycats](https://github.com/wycats))\n\n#### Committers: 1\n- Yehuda Katz ([@wycats](https://github.com/wycats))\n"
 }
