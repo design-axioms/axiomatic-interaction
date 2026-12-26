@@ -286,6 +286,19 @@ export function scanDirectManipulationAndHover(
       }
     }
   };
+  const isHiddenAtRest = (el: Element): boolean => {
+    if (!view) return false;
+    const s = view.getComputedStyle(el);
+    if (
+      s.display === "none" ||
+      s.visibility === "hidden" ||
+      s.visibility === "collapse"
+    ) {
+      return true;
+    }
+    const opacity = Number.parseFloat(s.opacity || "1");
+    return Number.isFinite(opacity) && opacity < 0.05;
+  };
   try {
     for (const sheet of getAllStyleSheets(stageEl)) {
       try {
@@ -306,11 +319,12 @@ export function scanDirectManipulationAndHover(
         const matches = [...stageEl.querySelectorAll(stripped)];
         const revealingMatches = matches.filter(
           (m) =>
-            m.matches(INTERACTIVE_SELECTOR) ||
-            Boolean(m.querySelector(INTERACTIVE_SELECTOR)),
+            isHiddenAtRest(m) &&
+            (m.matches(INTERACTIVE_SELECTOR) ||
+              Boolean(m.querySelector(INTERACTIVE_SELECTOR))),
         );
         if (revealingMatches.length > 0) {
-          const detail = `CSS rule "${hoverSel}" reveals interactive control(s) on :hover without companion :focus/:focus-within`;
+          const detail = `CSS rule "${hoverSel}" reveals hidden interactive control(s) on :hover without companion :focus/:focus-within. Add :focus-within (or keep the action visible) so keyboard and touch users can reach it.`;
           hoverOnlyWarnings.push(detail);
           for (const revealingMatch of revealingMatches) {
             warningItems.push({

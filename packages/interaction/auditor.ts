@@ -39,6 +39,7 @@ import {
   circleIntersectsRect,
   computeTargetSeparation,
   wcag258CircleCollides,
+  type TargetSeparationOptions,
 } from "./internal/target-separation.ts";
 import {
   AUDIT_RULES,
@@ -116,8 +117,17 @@ export type {
   SerializedStop,
   SpacingIssue,
   SwitchScanStats,
+  TargetSeparationOptions,
   TargetSeparationResult,
 };
+
+export interface AuditSnapshotOptions {
+  /**
+   * Include non-normative coarse-input ergonomic advisories (`< 28px` / `56px`
+   * center spacing) in `target-size-minimum`. Defaults to `false`.
+   */
+  readonly includeAdvisories?: boolean;
+}
 
 /**
  * Audits `stageEl` for web-native interaction rules.
@@ -127,6 +137,7 @@ export type {
 export function auditSnapshot(
   stageEl: Element,
   observed: ObservedRuntimeEvidence = {},
+  options: AuditSnapshotOptions = {},
 ): AuditSnapshotResult {
   const observerSupported = typeof MutationObserver === "function";
   let mutationObserver: MutationObserver | null = null;
@@ -155,7 +166,9 @@ export function auditSnapshot(
     surface = recoverAuditSurface(stageEl);
     dmScan = scanDirectManipulationAndHover(stageEl);
     hashAudit = computeHashDestinationAudit(stageEl);
-    spacing = computeTargetSeparation(stageEl, surface);
+    spacing = computeTargetSeparation(stageEl, surface, {
+      includeAdvisories: options.includeAdvisories === true,
+    });
     switchStats = computeSwitchScanStats(stageEl, surface);
   } finally {
     if (mutationObserver) {
@@ -201,7 +214,7 @@ export function auditSnapshot(
             scope: "static",
             selector: describeElement(stop.el),
             label: desc,
-            message: `Nested interactive control: ${desc}.`,
+            message: `Nested interactive control: ${desc}. Move the inner action to a non-overlapping sibling so each control has one clear activation target.`,
             evidence: {
               ancestorSelector: describeElement(anc),
               ancestorLabel: ancLabel,
@@ -266,7 +279,7 @@ export function auditSnapshot(
         scope: "static",
         selector: describeElement(s.el),
         label,
-        message: `Double-negative toggle ("${s.accName}" + aria-pressed="true").`,
+        message: `Double-negative toggle ("${s.accName}" + aria-pressed="true"). Keep the toggle label positive and invariant, letting aria-pressed convey state.`,
         evidence: { accName: s.accName, pressed: s.pressed },
       },
       s.el,
@@ -282,7 +295,7 @@ export function auditSnapshot(
         scope: "behavioral",
         selector: stageSelector,
         label: swap,
-        message: `Label-swapping button without aria-pressed (${swap}): mutates accessible name on activation.`,
+        message: `Label-swapping button without aria-pressed (${swap}): mutates accessible name on activation. Keep the button label stable and reflect toggle state via aria-pressed.`,
       },
       stageEl,
     );
@@ -298,7 +311,7 @@ export function auditSnapshot(
         scope: "static",
         selector: describeElement(suspect),
         label,
-        message: `Leaf non-interactive element with cursor: pointer ("${label}") — verify native <button>/<a href> activation.`,
+        message: `Leaf non-interactive element with cursor: pointer ("${label}"). Use a native <button> or <a href> if interactive, or remove cursor: pointer if decorative.`,
       },
       suspect,
     );
@@ -359,7 +372,7 @@ export function auditSnapshot(
         scope: "static",
         selector: describeElement(ov.el),
         label,
-        message: `Open custom overlay (${label}) bypasses native <dialog> / [popover="auto"].`,
+        message: `Open custom overlay (${label}) bypasses native <dialog> / [popover="auto"]. Use <dialog> or popover="auto" so light-dismiss, CloseRequest, and top-layer stacking come from the platform.`,
         evidence: { closeChannel: ov.closeChannel, modal: ov.modal },
       },
       ov.el,
@@ -378,7 +391,8 @@ export function auditSnapshot(
           ? describeElement(targetOverlay.el)
           : stageSelector,
         label: targetOverlay?.id || targetOverlay?.tag || "overlay",
-        message: "Overlay ignored modality-agnostic CloseRequest dismissal.",
+        message:
+          'Overlay ignored modality-agnostic CloseRequest dismissal. Use native <dialog> or popover="auto" (or CloseWatcher) so Escape and platform back gestures dismiss reliably.',
       },
       targetOverlay?.el ?? stageEl,
     );
@@ -497,7 +511,7 @@ export function auditSnapshot(
         scope: "static",
         selector: describeElement(ov.el),
         label,
-        message: `Open modal (${label}) lacks top-layer :modal or background [inert] containment.`,
+        message: `Open modal (${label}) lacks top-layer :modal or background [inert] containment. Open modals via dialog.showModal() (or mark background subtrees [inert]) so focus cannot leak behind the dialog.`,
       },
       ov.el,
     );
@@ -513,7 +527,7 @@ export function auditSnapshot(
         selector: stageSelector,
         label: "focus recovery",
         message:
-          "Dismissal or boundary operation dropped focus to document.body.",
+          'Dismissal or boundary operation dropped focus to document.body. Use native <dialog> / popover="auto" (or restore focus to the invoking trigger on close) so keyboard users keep their place.',
       },
       stageEl,
     );
@@ -689,7 +703,7 @@ export function auditSnapshot(
         scope: "static",
         selector: targetEl ? describeElement(targetEl) : `#${id}`,
         label: `#${id}`,
-        message: `WCAG 2.4.11 advisory: #hash target (#${id}) lacks scroll-margin-block-start under a fixed/sticky header.`,
+        message: `WCAG 2.4.11 advisory: #hash target (#${id}) lacks sticky-header scroll clearance. Set html { scroll-padding-block-start } (or scroll-margin-block-start on targets, or use @design-axioms/layout Shell) so anchored headings clear the sticky bar.`,
         evidence: { targetId: id },
       },
       targetEl,

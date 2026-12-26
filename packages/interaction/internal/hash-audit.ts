@@ -77,18 +77,31 @@ function declaresVisibleIndicator(style: CSSStyleDeclaration): boolean {
   return false;
 }
 
-function hasTopStickyOrFixedHeader(doc: Document): boolean {
+function topStickyOrFixedHeaderHeight(doc: Document): number {
   const view = doc.defaultView;
-  if (!view) return false;
+  if (!view) return 0;
+  let maxHeight = 0;
   for (const el of doc.querySelectorAll("header, nav, [role='banner']")) {
     if (!isElementVisible(el)) continue;
     const style = view.getComputedStyle(el);
     if (style.position === "fixed" || style.position === "sticky") {
       const r = el.getBoundingClientRect();
-      if (r.top <= 4 && r.height >= 24) return true;
+      if (r.top <= 4 && r.height >= 24 && r.height > maxHeight) {
+        maxHeight = r.height;
+      }
     }
   }
-  return false;
+  return maxHeight;
+}
+
+function readRootScrollPaddingStart(doc: Document, view: Window): number {
+  const rootStyle = view.getComputedStyle(doc.documentElement);
+  const blockStart = Number.parseFloat(
+    rootStyle.scrollPaddingBlockStart || "0",
+  );
+  if (Number.isFinite(blockStart) && blockStart > 0) return blockStart;
+  const top = Number.parseFloat(rootStyle.scrollPaddingTop || "0");
+  return Number.isFinite(top) && top > 0 ? top : 0;
 }
 
 /**
@@ -127,7 +140,9 @@ export function computeHashDestinationAudit(
     }
   }
   const unverifiedDueToCors = blockedSheets > 0;
-  const stickyHeader = hasTopStickyOrFixedHeader(doc);
+  const stickyHeaderHeight = topStickyOrFixedHeaderHeight(doc);
+  const rootScrollPadding =
+    stickyHeaderHeight > 0 && view ? readRootScrollPaddingStart(doc, view) : 0;
 
   const inspectArrivalRules = (
     target: HTMLElement,
@@ -235,11 +250,13 @@ export function computeHashDestinationAudit(
       continue;
     }
 
-    if (stickyHeader && view) {
+    if (stickyHeaderHeight > 0 && view) {
       const scrollMargin = Number.parseFloat(
         view.getComputedStyle(target).scrollMarginBlockStart || "0",
       );
-      if (!Number.isFinite(scrollMargin) || scrollMargin <= 0) {
+      const hasTargetMargin = Number.isFinite(scrollMargin) && scrollMargin > 0;
+      const hasRootPadding = rootScrollPadding >= stickyHeaderHeight - 1;
+      if (!hasTargetMargin && !hasRootPadding) {
         missingScrollMargin.push(id);
       }
     }

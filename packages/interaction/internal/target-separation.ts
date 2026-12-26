@@ -215,10 +215,21 @@ function clipFragmentRects(
   return clipped;
 }
 
+export interface TargetSeparationOptions {
+  /**
+   * Include non-normative coarse-input ergonomic advisories (`< 28px` compact
+   * comfort / `56px` center spacing) in `coarseWarnings`. Defaults to `false`
+   * so default audits report only normative WCAG 2.5.8 and overlap errors.
+   */
+  readonly includeAdvisories?: boolean;
+}
+
 export function computeTargetSeparation(
   stageEl: Element,
   surface: AuditSurface = recoverAuditSurface(stageEl),
+  options: TargetSeparationOptions = {},
 ): TargetSeparationResult {
+  const includeAdvisories = options.includeAdvisories === true;
   const view = stageEl.ownerDocument?.defaultView;
   const isCoarsePointer =
     typeof view?.matchMedia === "function"
@@ -301,7 +312,7 @@ export function computeTargetSeparation(
           type: "wcag-258",
           el: a.el,
           label: a.accName || a.tag,
-          detail: `${fmtPx(a.rect.width)}x${fmtPx(a.rect.height)}px violates WCAG 2.5.8 (24x24px floor without 24px circle spacing clearance)`,
+          detail: `${fmtPx(a.rect.width)}x${fmtPx(a.rect.height)}px violates WCAG 2.5.8 (24x24px floor without 24px circle spacing clearance); enlarge the hit target to >=24x24px or add spacing between adjacent controls`,
         });
       } else {
         aHas24SpacingException = true;
@@ -311,6 +322,7 @@ export function computeTargetSeparation(
     const isCompactFineRow =
       !isCoarsePointer && a.rect.width >= 44 && a.rect.height >= 24;
     if (
+      includeAdvisories &&
       aHas24SpacingException &&
       !aProse &&
       !isCompactFineRow &&
@@ -429,6 +441,7 @@ export function computeTargetSeparation(
         Math.abs(aRect.left - bRect.left) <= 2 &&
         Math.abs(aRect.right - bRect.right) <= 2;
       if (
+        includeAdvisories &&
         !aProse &&
         !isInlineTextConstrainedTarget(b.el) &&
         !isFullRowPair &&
