@@ -1,5 +1,5 @@
 # Publishes the release of @design-axioms/interaction planned in .release-plan.json
-# to npm via OIDC Trusted Publishing (no npm token secret).
+# to npm via OIDC Trusted Publishing using design-axioms/.github (no npm token secret).
 
 name: Publish
 
@@ -24,33 +24,11 @@ jobs:
   publish:
     name: Publish to npm
     needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    uses: design-axioms/.github/.github/workflows/release-plan-publish.yml@c02b1986cec423e9f003af427466aee0d2018a8e
     permissions:
       contents: write
       id-token: write
       attestations: write
-    steps:
-      - name: Publish only from main
-        if: github.ref != 'refs/heads/main'
-        run: |
-          echo "::error::A release is published from main, and this run is on $GITHUB_REF."
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      # Intentionally omit registry-url so setup-node does not write a token placeholder
-      # into .npmrc, allowing npm OIDC Trusted Publishing to authenticate directly.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - name: Check npm version (OIDC requires >= 11.5.1)
-        run: npm --version
-      - name: Publish the planned release
-        run: pnpm exec release-plan publish --access public --github-prerelease
-        env:
-          GITHUB_AUTH: ${{ github.token }}
-          NPM_CONFIG_PROVENANCE: true
+    with:
+      node-version-file: .node-version
+      build-command: pnpm build
